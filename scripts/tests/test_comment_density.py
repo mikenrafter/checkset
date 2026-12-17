@@ -1,0 +1,124 @@
+"""comment-density: readability errors for touched methods and classes (owner, 2026-12-17, SB 4).
+
+Methods of 50+ lines need 1-10 comment lines per 100 (at least 1); classes of 300+ lines need 10-30
+per 1000 class-level comment lines. Ceilings apply at every size. Tests are exempt; only methods and
+classes the diff touches are checked. Run: python3 -I -m unittest discover -s scripts/tests
+"""
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent.parent / "comment-density"
+
+
+def method(name, lines, comments=0, doc=0):
+    """A Dart method `lines` long (header and closing brace included) with comment lines inside."""
+    body = ["  // why\n"] * comments + ["  x();\n"] * (lines - 2 - comments)
+    return "/// doc\n" * doc + f"void {name}() {{\n" + "".join(body) + "}\n"
+
+
+def klass(lines, comments):
+    body = ["  // why\n"] * comments + ["  int a = 1;\n"] * (lines - 2 - comments)
+    return "class A {\n" + "".join(body) + "}\n"
+
+
+class CommentDensity(unittest.TestCase):
+    def setUp(self):
+        d = tempfile.TemporaryDirectory()
+        self.addCleanup(d.cleanup)
+        self.repo = Path(d.name)
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "t@example.invalid")
+        self.git("config", "user.name", "t")
+        self.git("config", "gc.auto", "0")
+        self.git("config", "maintenance.auto", "false")
+        self.write("README.md", "x\n")
+        self.git("add", "-A")
+        self.git("commit", "-qm", "base")
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.repo), *args], check=True, capture_output=True,
+                              text=True).stdout
+
+    def write(self, path, text):
+        target = self.repo / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    def run_on(self, files):
+        for path, text in files.items():
+            self.write(path, text)
+        self.git("add", "-A")
+        self.git("commit", "-qm", "change")
+        return subprocess.run(["python3", "-I", str(SCRIPT), "--base", "main~1"], cwd=self.repo,
+                              capture_output=True, text=True)
+
+    def test_long_method_without_comments_is_a_readability_error(self):
+        # catches: no floor, or a floor that skips 50-99 line methods (at least 1 at 50).
+        result = self.run_on({"lib/a.dart": method("load", 60)})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("lib/a.dart:1:", result.stdout)
+        self.assertIn("readability", result.stdout)
+        self.assertIn("load", result.stdout)
+
+    def test_long_method_with_one_comment_passes(self):
+        result = self.run_on({"lib/a.dart": method("load", 60, comments=1)})
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_doc_comment_above_the_method_counts(self):
+        result = self.run_on({"lib/a.dart": method("load", 60, doc=1)})
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_ceiling_applies_to_short_methods(self):
+        # why: SB 4 "ceiling always": 10 per 100, so a 20-line method may hold 2 comment lines.
+        self.assertEqual(self.run_on({"lib/a.dart": method("f", 20, comments=2)}).returncode, 0)
+        result = self.run_on({"lib/a.dart": method("f", 20, comments=3)})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("at most 2", result.stdout)
+
+    def test_untouched_methods_are_not_checked(self):
+        # why: ratchet: only methods and classes the diff touches.
+        self.write("lib/a.dart", method("old", 60))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "old code")
+        self.git("tag", "base2")
+        self.write("lib/a.dart", method("old", 60) + method("fresh", 10))
+        self.git("commit", "-qam", "add fresh")
+        result = subprocess.run(["python3", "-I", str(SCRIPT), "--base", "base2"], cwd=self.repo,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_deleting_comments_touches_the_method(self):
+        # catches: a deletion-only change skipping the check because no line was added.
+        self.write("lib/a.dart", method("load", 60, comments=1))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "commented")
+        self.git("tag", "base3")
+        self.write("lib/a.dart", method("load", 59))
+        self.git("commit", "-qam", "drop the comment")
+        result = subprocess.run(["python3", "-I", str(SCRIPT), "--base", "base3"], cwd=self.repo,
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("load", result.stdout)
+
+    def test_tests_are_exempt(self):
+        result = self.run_on({"test/a_test.dart": method("load", 60, comments=30)})
+        self.assertEqual(result.returncode, 0, result.stdout)
+
+    def test_class_floor_and_ceiling(self):
+        # why: classes of 300+ lines need 10-30 class-level comment lines per 1000 (3-9 at 320, ceil).
+        for comments, code in ((2, 1), (3, 0), (10, 0), (11, 1)):
+            with self.subTest(comments=comments):
+                result = self.run_on({"lib/k.dart": klass(320, comments)})
+                self.assertEqual(result.returncode, code, result.stdout)
+
+    def test_python_method(self):
+        text = "def load(rows):\n" + "    x = 1\n" * 59
+        result = self.run_on({"pkg/a.py": text})
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn("pkg/a.py:1:", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

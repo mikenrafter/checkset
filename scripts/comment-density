@@ -1,0 +1,105 @@
+#!/usr/bin/env -S python3 -I
+"""Comment density for the methods and classes a diff touches: readability errors (owner, 2026-12-17, SB 4).
+
+  comment-density [--base REV] [--repo DIR]
+
+Methods: 1-10 comment lines per 100 lines. The floor starts at 50 lines (at least 1); the ceiling
+applies at every size (rounded up, so a 1-10 line method may hold 1). Classes: 10-30 class-level
+comment lines per 1000 lines (comments outside the class's methods and their doc comments); the
+floor starts at 300 lines, the ceiling applies at every size. Doc comments directly above a method
+or class count for it. Spans and comment lines come from core_lines (references/line-counts.md).
+Test files and test regions are exempt; only methods and classes with an added line in
+merge-base(REV, HEAD)..HEAD are checked. Exit codes: 0 clean, 1 readability errors (file:line),
+2 usage or git error.
+"""
+import argparse
+import math
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import core_lines  # noqa: E402
+
+METHOD_FLOOR_FROM, CLASS_FLOOR_FROM = 50, 300
+
+
+def method_bounds(length):
+    low = max(1, length // 100) if length >= METHOD_FLOOR_FROM else 0
+    return low, math.ceil(length / 10)
+
+
+def class_bounds(length):
+    low = length // 100 if length >= CLASS_FLOOR_FROM else 0
+    return low, math.ceil(length * 3 / 100)
+
+
+def leading_comments(infos, start):
+    """Comment lines directly above a 1-based start line (doc comments, attached annotations aside)."""
+    n, k = 0, start - 2
+    while k >= 0 and infos[k].kind == "comment":
+        n, k = n + 1, k - 1
+    return n
+
+
+def violations(text, path, added):
+    infos = core_lines.classify(text, path)
+    blocks = core_lines.blocks(text, path)
+    methods = [b for b in blocks if b.kind == "method"]
+    found = []
+    for block in blocks:
+        if block.test:
+            continue
+        lead = leading_comments(infos, block.start)
+        span = range(block.start - lead, block.end + 1)
+        if not added.intersection(span):
+            continue
+        length = block.end - block.start + 1
+        if block.kind == "method":
+            comments = lead + sum(infos[k - 1].kind == "comment" for k in range(block.start, block.end + 1))
+            low, high = method_bounds(length)
+        else:
+            inner = set()
+            for m in methods:
+                if block.start < m.start and m.end <= block.end:
+                    inner.update(range(m.start - leading_comments(infos, m.start), m.end + 1))
+            comments = lead + sum(infos[k - 1].kind == "comment" for k in range(block.start, block.end + 1)
+                                  if k not in inner)
+            low, high = class_bounds(length)
+        if comments < low:
+            need = f"needs at least {low}"
+        elif comments > high:
+            need = f"may hold at most {high}"
+        else:
+            continue
+        label = "class-level comment lines" if block.kind == "class" else "comment lines"
+        found.append(f"{path}:{block.start}: readability: {block.kind} {block.name} ({length} lines) has "
+                     f"{comments} {label}; {need}")
+    return found
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--base", default="origin/main")
+    parser.add_argument("--repo", default=".")
+    args = parser.parse_args()
+    try:
+        merge_base = core_lines._git(args.repo, "merge-base", args.base, "HEAD").strip()
+        added, _ = core_lines.added_lines(args.repo, merge_base, "HEAD", anchors=True)
+        found = []
+        for path, lines in sorted(added.items()):
+            if not lines:
+                continue
+            text = core_lines._git(args.repo, "show", f"HEAD:{path}")
+            if core_lines.path_kind(path, text.split("\n", 1)[0]) != "source":
+                continue
+            found += violations(text, path, lines)
+    except RuntimeError as error:
+        print(f"comment-density: {error}", file=sys.stderr)
+        return 2
+    for line in found:
+        print(line)
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
