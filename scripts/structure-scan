@@ -1,0 +1,191 @@
+#!/usr/bin/env -S python3 -I
+"""Measured evidence for the scored structure concern (owner, 2026-12-17, SB 5 and SB 6).
+
+  structure-scan FILE...                    # scan these files
+  structure-scan [--base REV] [--repo DIR]  # classes the diff touches, against the repo's source
+  --api FILE (repeatable): count caller knowledge only of the names those files define (one abstraction)
+
+Three of the owner's questions, measured over classes (core_lines spans):
+- caller knowledge p80: per class, the distinct project-defined names it calls from outside itself,
+  the named arguments it passes to them, and the hooks it overrides from a scanned base. Bases that
+  other scanned classes extend are not callers. Flagged above KNOWLEDGE_P80.
+- repeated call chain: the same CHAIN consecutive calls to project-defined names (our code, not the
+  framework) inside methods of MIN_CLASSES or more classes.
+- re-declared state: two or more field names that the same MIN_CLASSES or more classes each declare.
+In --base mode a chain or state group is reported only when a touched class is in it, and p80 is
+taken over touched classes. The scores stay the reviewer's (references/structure.md); this prints
+the evidence. Exit codes: 0 nothing flagged, 1 findings (file:line), 2 usage or git error.
+"""
+import argparse
+from collections import defaultdict
+import math
+from pathlib import Path
+import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import core_lines  # noqa: E402
+
+KNOWLEDGE_P80, CHAIN, MIN_CLASSES = 5, 3, 3
+CALL = re.compile(r"(?:\b([A-Za-z_]\w*)\s*\??\.\s*)?\b([A-Za-z_]\w*)\s*(?:<[^()]*>)?\(")
+NAMED = re.compile(r"\b([A-Za-z_]\w*):(?!:)")
+FIELD = re.compile(r"([_A-Za-z]\w*)\s*(?:=(?![=>])|;)")
+MEMBER = re.compile(r"\bget\s+([A-Za-z_]\w*)|([A-Za-z_]\w*)\s*\([^()]*\)\s*(?:async\s*)?=>")
+SUPER = re.compile(r"\b(?:extends|with|implements)\s+([\w\s,<>]+?)\s*(?:\{|$|implements|with)|\bclass\s+\w+\s*\(([\w\s,.]+)\)\s*:"
+                   r"|\bclass\s+\w+(?:\([^)]*\))?\s*:\s*([\w\s,()<>]+?)\s*\{")
+STRINGS = re.compile(r"\"(\\.|[^\"\\])*\"|'(\\.|[^'\\])*'")
+
+
+def calls_in(text, classes):
+    """Called names; `Theme.of(...)` stays the framework's even if a class of ours defines `of`."""
+    return [name for receiver, name in CALL.findall(text)
+            if not (receiver and receiver[0].isupper() and receiver not in classes)]
+
+
+class Unit:
+    """One class: where it is, what it defines, calls and declares."""
+
+    def __init__(self, path, block, lines, infos, methods):
+        self.path, self.name, self.start, self.end = path, block.name, block.start, block.end
+        inner = [m for m in methods if block.start < m.start and m.end <= block.end]
+        in_methods = {k for m in inner for k in range(m.start, m.end + 1)}
+        code = {k: STRINGS.sub('""', lines[k - 1].split("//")[0])
+                for k in range(block.start, block.end + 1) if infos[k - 1].kind == "code"}
+        header = code.get(block.start, "")
+        self.supers = set()
+        for m in SUPER.finditer(header):
+            self.supers.update(re.findall(r"[A-Za-z_]\w*", " ".join(g for g in m.groups() if g)))
+        self.members = {m.name for m in inner}
+        self.fields = set()
+        for k, text in code.items():
+            if k == block.start or k in in_methods:
+                continue
+            self.members.update(a or b for a, b in MEMBER.findall(text))
+            if not MEMBER.search(text) and "(" not in text.split("=")[0]:
+                found = FIELD.search(text)
+                if found:
+                    self.fields.add(found.group(1))
+        self.members |= self.fields
+        self.code = code
+        self.method_calls = [[code[k] for k in range(m.start + 1, m.end + 1) if k in code] for m in inner]
+
+
+def units_of(path, text):
+    infos, blocks = core_lines.classify(text, path), core_lines.blocks(text, path)
+    lines = text.split("\n")
+    methods = [b for b in blocks if b.kind == "method"]
+    return [Unit(path, b, lines, infos, methods) for b in blocks if b.kind == "class" and not b.test]
+
+
+def knowledge(unit, defined, by_name, classes):
+    """Names a caller must know: outside calls to our code, their named arguments, overridden hooks."""
+    names, labels = set(), set()
+    for text in unit.code.values():
+        calls = {n for n in calls_in(text, classes) if n in defined and n not in unit.members and n != unit.name}
+        names |= calls
+        if calls:
+            labels.update(NAMED.findall(text))
+    hooks = {m for s in unit.supers for base in by_name.get(s, []) for m in base.members} & unit.members
+    return len(names | labels | hooks)
+
+
+def chains(unit, defined, classes):
+    """Runs of CHAIN distinct consecutive calls into our code from one method."""
+    found = set()
+    for texts in unit.method_calls:
+        ours = [n for t in texts for n in calls_in(t, classes) if n in defined and n not in unit.members]
+        found.update(run for run in (tuple(ours[i:i + CHAIN]) for i in range(len(ours) - CHAIN + 1))
+                     if len(set(run)) == CHAIN)
+    return found
+
+
+def p80(values):
+    ranked = sorted(values)
+    return ranked[math.ceil(0.8 * len(ranked)) - 1] if ranked else 0
+
+
+def report(units, touched, api=()):
+    classes = {u.name for u in units}
+    defined = classes | {m for u in units for m in u.members}
+    api_units = [u for u in units if any(Path(u.path).resolve() == Path(a).resolve() for a in api)]
+    known = ({u.name for u in api_units} | {m for u in api_units for m in u.members}) if api else defined
+    by_name = defaultdict(list)
+    for u in units:
+        by_name[u.name].append(u)
+    bases = {s for u in units for s in u.supers}
+    findings = []
+    chain_classes = defaultdict(set)
+    for u in units:
+        for chain in chains(u, defined, classes):
+            chain_classes[chain].add(u)
+    for chain, members in sorted(chain_classes.items()):
+        if len(members) >= MIN_CLASSES and members & touched:
+            findings.append((members, f"repeated call chain: {' -> '.join(chain)} in {len(members)} classes"))
+    holders = defaultdict(set)
+    for u in units:
+        for f in u.fields:
+            holders[f].add(u)
+    groups = defaultdict(set)
+    for name, members in holders.items():
+        if len(members) >= MIN_CLASSES:
+            groups[frozenset(members)].add(name)
+    for members, names in groups.items():
+        if len(names) >= 2 and members & touched:
+            findings.append((set(members), f"re-declared state: {', '.join(sorted(names))} in {len(members)} classes"))
+    callers = [u for u in touched if u.name not in bases]
+    scores = {u: knowledge(u, known, by_name, classes) for u in callers if u not in api_units}
+    scores = {u: s for u, s in scores.items() if s}
+    top = p80(scores.values())
+    if top > KNOWLEDGE_P80:
+        findings.append(({u for u, s in scores.items() if s > KNOWLEDGE_P80},
+                         f"caller knowledge p80 {top} is over {KNOWLEDGE_P80}"))
+    lines = [f"{u.path}:{u.start}: structure: {what} ({u.name})"
+             for members, what in findings for u in sorted(members, key=lambda u: (u.path, u.start))]
+    return lines, top, len(scores)
+
+
+def from_base(args):
+    repo = Path(args.repo)
+    merge_base = core_lines._git(repo, "merge-base", args.base, "HEAD").strip()
+    added, _ = core_lines.added_lines(repo, merge_base, "HEAD")
+    units, touched = [], set()
+    for path in core_lines._git(repo, "ls-files").splitlines():
+        file = repo / path
+        if not file.is_file():
+            continue
+        text = file.read_text(errors="replace")
+        if core_lines.path_kind(path, text.split("\n", 1)[0]) != "source":
+            continue
+        for u in units_of(path, text):
+            units.append(u)
+            if added.get(path, set()) & set(range(u.start, u.end + 1)):
+                touched.add(u)
+    return units, touched
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("files", nargs="*")
+    parser.add_argument("--base")
+    parser.add_argument("--repo", default=".")
+    parser.add_argument("--api", action="append", default=[], help="file defining the abstraction callers use")
+    args = parser.parse_args()
+    try:
+        if args.files:
+            units = [u for f in dict.fromkeys(args.files + args.api) for u in units_of(f, Path(f).read_text())]
+            touched = set(units)
+        else:
+            args.base = args.base or "origin/main"
+            units, touched = from_base(args)
+    except (RuntimeError, OSError) as error:
+        print(f"structure-scan: {error}", file=sys.stderr)
+        return 2
+    lines, top, counted = report(units, touched, args.api)
+    for line in lines:
+        print(line)
+    print(f"caller knowledge p80: {top} over {counted} classes; chain {CHAIN}, {MIN_CLASSES}+ classes")
+    return 1 if lines else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
