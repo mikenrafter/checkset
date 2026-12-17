@@ -146,7 +146,7 @@ def report(units, touched, api=()):
 
 def from_base(args):
     repo = Path(args.repo)
-    merge_base = core_lines._git(repo, "merge-base", args.base, "HEAD").strip()
+    merge_base = core_lines.merge_base(repo, args.base)
     added, _ = core_lines.added_lines(repo, merge_base, "HEAD")
     units, touched = [], set()
     for path in core_lines._git(repo, "ls-files").splitlines():

@@ -24,7 +24,8 @@ complete line. Python: `def` and `class` blocks by indentation; docstrings are c
 from dataclasses import dataclass, field
 import fnmatch
 import re
-import subprocess
+
+from git_input import HUNK, _git, added_lines, merge_base
 
 BRACE = {".dart": "dart", ".kt": "kotlin", ".kts": "kotlin", ".ts": "ts", ".tsx": "ts", ".js": "ts",
          ".jsx": "ts", ".mjs": "ts", ".cjs": "ts", ".rs": "rust", ".java": "java", ".swift": "swift",
@@ -500,45 +501,6 @@ def count_added(text, added, path):
 
 # ---- git ---------------------------------------------------------------------------------------
 
-HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
-
-
-def _git(repo, *args):
-    out = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
-    if out.returncode != 0:
-        raise RuntimeError(out.stderr.strip() or f"git {' '.join(args)} failed")
-    return out.stdout
-
-
-def added_lines(repo, old, new, anchors=False):
-    """({path: added 1-based line numbers in new}, {path: deleted line count}) for old..new.
-
-    With `anchors`, a pure deletion also marks the lines either side of the gap in new, so a check on
-    touched code sees a block whose lines were only removed."""
-    added, deleted, path = {}, {}, None
-    diff = _git(repo, "diff", "-U0", "--no-color", "--no-renames", "--no-ext-diff", old, new)
-    for row in diff.splitlines():
-        if row.startswith("diff --git "):
-            path = None
-        elif row.startswith("--- "):
-            source = row[4:]
-            path = source[2:] if source.startswith("a/") else None
-        elif row.startswith("+++ "):
-            target = row[4:]
-            path = target[2:] if target.startswith("b/") else path
-            if path is not None:
-                added.setdefault(path, set())
-                deleted.setdefault(path, 0)
-        elif path is not None:
-            m = HUNK.match(row)
-            if m:
-                old_len = 1 if m.group(1) is None else int(m.group(1))
-                start, length = int(m.group(2)), 1 if m.group(3) is None else int(m.group(3))
-                added[path].update(range(start, start + length))
-                if anchors and length == 0 and old_len:
-                    added[path].update(n for n in (start, start + 1) if n > 0)
-                deleted[path] += old_len
-    return added, deleted
 
 
 def diff_counts(repo, old, new):
