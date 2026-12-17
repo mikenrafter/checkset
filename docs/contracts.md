@@ -13,15 +13,18 @@ stdout, stderr and exit status. An unknown check or missing check exits 2;
 
 The core-lines JSON command is new; core_lines previously exposed only a Python
 module. Its counting and credit formulas are unchanged. Its JSON is a measurement
-report, not a finding schema. The other two commands retain their reports exactly.
+report, not a finding schema. The JSON shape is provisional until the generic
+`pr-size` measurement moves here and the two outputs are reconciled. The other
+two commands retain their text report formats.
 
 ## Git selection
 
 The shared Git module resolves the merge-base with HEAD and parses the existing
 zero-context, no-renames diff. Renames retain the previous delete/add behavior.
-Comment density enables deletion anchors; structure scan retains its added-lines
-selection. Missing references raise a tool error. The inherited diff parser has
-no new guarantees for quoted or unusual paths.
+Comment density enables deletion anchors within surviving files and skips
+whole-file deletions; structure scan retains its added-lines selection. Missing
+references raise a tool error. The inherited diff parser has no new guarantees
+for quoted or unusual paths.
 
 Comment density reads committed HEAD content. Structure scan walks tracked files
 and reads their working-tree contents, retaining its existing behavior for absent

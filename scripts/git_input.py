@@ -41,7 +41,7 @@ def added_lines(repo, old, new, anchors=False):
                 old_len = 1 if m.group(1) is None else int(m.group(1))
                 start, length = int(m.group(2)), 1 if m.group(3) is None else int(m.group(3))
                 added[path].update(range(start, start + length))
-                if anchors and length == 0 and old_len:
+                if anchors and length == 0 and old_len and target != "/dev/null":
                     added[path].update(n for n in (start, start + 1) if n > 0)
                 deleted[path] += old_len
     return added, deleted

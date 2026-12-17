@@ -102,6 +102,27 @@ class CommentDensity(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("load", result.stdout)
 
+    def test_deleted_files_are_skipped_without_hiding_surviving_findings(self):
+        # why: whole-file deletions have no HEAD content, but surviving touched methods still need checks.
+        # catches: anchoring a deleted file and trying git show HEAD:lib/gone.dart, or skipping the range.
+        self.write("lib/gone.dart", method("gone", 60))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "file to delete")
+        self.git("tag", "before-delete")
+        (self.repo / "lib/gone.dart").unlink()
+        self.git("commit", "-qam", "delete whole file")
+        result = subprocess.run(["python3", "-I", str(SCRIPT), "--base", "before-delete"],
+                                cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        self.write("lib/kept.dart", method("kept", 60))
+        self.git("add", "-A")
+        self.git("commit", "-qm", "add uncommented method")
+        result = subprocess.run(["python3", "-I", str(SCRIPT), "--base", "before-delete"],
+                                cwd=self.repo, capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (1, "lib/kept.dart:1: readability: method kept (60 lines) has 0 comment lines; "
+                          "needs at least 1\n", ""))
+
     def test_tests_are_exempt(self):
         result = self.run_on({"test/a_test.dart": method("load", 60, comments=30)})
         self.assertEqual(result.returncode, 0, result.stdout)

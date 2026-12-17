@@ -6,7 +6,7 @@ Portable project checks for code line counts, comment density and class structur
 
 These checks previously lived inside mstack's workflow scripts. This repository
 lets projects run them through one command while retaining their existing
-arguments, reports and exit codes. The mstack copies remain unchanged.
+arguments, reports and exit codes. The mstack copies remain available.
 
 ## Install and use
 
@@ -47,7 +47,9 @@ range, preserving its original behavior.
 The parsers use heuristics. Unsupported source languages are skipped by Git-mode
 density and structure checks. Explicit structure scans can produce no classes
 for unsupported inputs. A clean report is not proof of architectural quality.
-There are no stored finding baselines or unified finding schema in this scaffold.
+The `core-lines` JSON shape is provisional until the generic `pr-size` measurement
+moves here and the two outputs are reconciled. There are no stored finding
+baselines or unified finding schema in this scaffold.
 
 ## For agents and contributors
 

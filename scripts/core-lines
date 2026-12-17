@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""Count committed changes using core_lines; print counts and their credited total as JSON."""
+"""Count committed changes using core_lines; print counts and their credited total as provisional JSON."""
 import argparse
 from dataclasses import asdict
 import json
@@ -12,6 +12,7 @@ import core_lines
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.epilog = "The JSON shape is provisional until pr-size measurement moves here."
     parser.add_argument("--base", default="origin/main")
     parser.add_argument("--repo", default=".")
     args = parser.parse_args()

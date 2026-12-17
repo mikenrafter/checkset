@@ -84,6 +84,71 @@ class Cli(unittest.TestCase):
                          {"code": 2, "comments": 0, "body_blanks": 0, "tests": 0,
                           "docs": 0, "other": 0, "credited": 2})
 
+    def test_comment_density_uses_merge_base_for_a_divergent_base(self):
+        # why: changes unique to the base must not touch an old uncommented method.
+        # catches: comment-density compares directly to args.base instead of the merge-base.
+        path = self.repo / "old.dart"
+        path.write_text("void old() {\n" + "  x();\n" * 58 + "}\n")
+        self.commit()
+        self.git("checkout", "-qb", "side")
+        path.write_text(path.read_text().replace("x();", "y();"))
+        self.commit()
+        self.git("checkout", "-q", "main")
+        (self.repo / "fresh.dart").write_text("void fresh() {\n  x();\n}\n")
+        self.commit()
+        result = self.run_cli("comment-density", "--base", "side")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+
+    def test_structure_scan_uses_merge_base_for_a_divergent_base(self):
+        # why: base-only changes must not enroll old classes in the structure ratchet.
+        # catches: structure-scan compares directly to args.base instead of the merge-base.
+        for name in ("shared.dart", "home_screen.dart", "sleep_screen.dart", "health_screen.dart"):
+            (self.repo / name).write_text((FIXTURES / "handlers" / name).read_text())
+        self.commit()
+        self.git("checkout", "-qb", "side")
+        path = self.repo / "home_screen.dart"
+        path.write_text(path.read_text().replace("_loading = true", "_loading = false"))
+        self.commit()
+        self.git("checkout", "-q", "main")
+        (self.repo / "other.dart").write_text("class Other {\n  int x = 1;\n}\n")
+        self.commit()
+        result = self.run_cli("structure-scan", "--base", "side")
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, "caller knowledge p80: 0 over 0 classes; chain 3, 3+ classes\n", ""))
+
+    def test_rename_counts_the_whole_destination_as_added(self):
+        # why: the no-renames contract counts a rename as deletion plus a complete addition.
+        # catches: git_input.added_lines drops --no-renames and counts only the edited line.
+        source = self.repo / "old.py"
+        source.write_text("def f():\n" + "    x = 1\n" * 8 + "    return 1\n")
+        self.commit()
+        self.git("tag", "before-rename")
+        destination = self.repo / "new.py"
+        source.rename(destination)
+        destination.write_text(destination.read_text().replace("return 1", "return 2"))
+        self.commit()
+        result = self.run_cli("core-lines", "--base", "before-rename")
+        # Ten source lines, no comment or blank credits; the deleted source earns no credit.
+        counts = {"code": 10, "comments": 0, "body_blanks": 0, "tests": 0, "docs": 0, "other": 0}
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(json.loads(result.stdout),
+                         {"paths": {"new.py": counts}, "total": {**counts, "credited": 10}})
+
+    def test_deleted_source_earns_no_core_line_credit(self):
+        # why: deleting a source file must not subtract from additions in another file.
+        # catches: treating removed source lines as negative core lines or attempting to read HEAD:gone.py.
+        (self.repo / "gone.py").write_text("def gone():\n    return 1\n")
+        self.commit()
+        self.git("tag", "before-delete")
+        (self.repo / "gone.py").unlink()
+        (self.repo / "kept.py").write_text("def kept():\n    return 2\n")
+        self.commit()
+        result = self.run_cli("core-lines", "--base", "before-delete")
+        counts = {"code": 2, "comments": 0, "body_blanks": 0, "tests": 0, "docs": 0, "other": 0}
+        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual(json.loads(result.stdout),
+                         {"paths": {"kept.py": counts}, "total": {**counts, "credited": 2}})
+
     def test_unknown_check_is_an_invocation_error(self):
         # why: misspelling a check must never look like a clean scan.
         result = self.run_cli("unknown")

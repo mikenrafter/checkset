@@ -21,10 +21,23 @@ The structure source suite ran 4 tests in total. Its review-ledger integration
 test checks mstack concern names and policy bars; copying that test would require
 the workflow implementation the proposal explicitly keeps in mstack.
 
-Four CLI tests pass before and after extraction. They cover full report and exit
-parity with the script entry points, explicit API files, missing references,
-literal count JSON, an unknown command, paths containing spaces, a divergent base,
-and uncommitted source changes. The full standalone suite passes 31 tests.
+At extraction, four CLI tests passed before and after the move, for 31 standalone
+tests in total. Their coverage was:
+
+| Case | Checks tested |
+| --- | --- |
+| Full report and exit parity with direct scripts | comment-density, structure-scan |
+| Help and missing-reference exit parity | core-lines, comment-density, structure-scan |
+| Explicit API files | structure-scan |
+| Literal count JSON and alias parity | core-lines |
+| Unknown command | umbrella dispatcher |
+| Repository paths containing spaces | core-lines |
+| Divergent base and uncommitted source changes | core-lines |
+
+The review fixes add per-check divergent-base tests for comment-density and
+structure-scan, a rename count and a deletion count for core-lines, and a
+deleted-file regression for comment-density. Uncommitted source selection is
+still tested only for core-lines. The standalone suite now has 36 tests.
 
 ## Shared core
 
