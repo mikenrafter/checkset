@@ -1,0 +1,119 @@
+#!/usr/bin/env -S python3 -I
+"""PR size caps with a stack-plan exception and an override log.
+
+CLAIM(size-count): two caps per PR and per stack layer, counted by build-loop's core_lines over
+`git diff <merge-base>..HEAD` (owner, 2026-12-17, SB 8): credited core lines (added code in source
+files, minus 1 per 2 comment lines, 1 per 3 blank lines in a body, and up to 100 changed doc lines;
+data, config and patch lines outside tests count in full) and test SLOC (test files and co-located
+test regions, no credits). Fixtures, generated files and catalogues are not counted. Test SLOC must
+be at least half the credited core, unless there is no core or the owner signed off a
+refactor-only PR (`--refactor-only --signoff`, logged for `report`) [test_pr_size]. Exit codes: 0 within
+the caps or stacked, 1 over a cap or under the ratio, 2 usage or git error.
+"""
+import argparse
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+SCRIPTS = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS))
+import core_lines  # noqa: E402
+
+LOG = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "pr-stacks" / "overrides.jsonl"
+
+
+def limits():
+    return json.loads((SCRIPTS / "pr_size_limits.json").read_text())
+
+
+def measure(base):
+    """(credited core, test SLOC, raw Count) for merge-base(base, HEAD)..HEAD."""
+    try:
+        merge_base = core_lines._git(".", "merge-base", base, "HEAD").strip()
+        total = core_lines.total(core_lines.diff_counts(".", merge_base, "HEAD"))
+    except RuntimeError as error:
+        print(f"pr-size: {error}", file=sys.stderr)
+        sys.exit(2)
+    core = total.credited_core(limits()["doc_credit"]) + total.other
+    return core, total.tests, total
+
+
+def has_stack_plan(paths):
+    return any("## Stack" in Path(p).read_text() for p in paths if Path(p).exists())
+
+
+def check(args):
+    if args.refactor_only and not (args.signoff or "").strip():
+        print("pr-size: --refactor-only waives the test ratio only with the owner's signoff; "
+              "ask the owner and pass their words with --signoff", file=sys.stderr)
+        return 2
+    caps = limits()
+    core, tests, total = measure(args.base)
+    stacked = has_stack_plan(args.plan or [])
+    over = [name for name, size in (("core", core), ("tests", tests)) if size > caps[name]]
+    short = core > 0 and tests < caps["test_ratio"] * core
+    if short and args.refactor_only:
+        # Owner, 2026-12-17 (SB 8a): trivially bypassable, but only with a signoff the report shows.
+        record("refactor-only", args.signoff.strip())
+        print(f"ratio waived (refactor-only, owner signoff: {args.signoff.strip()})")
+        short = False
+    print(f"core {core}/{caps['core']} (code {total.code}, comments {total.comments}, in-body blanks "
+          f"{total.body_blanks}, docs {total.docs}, other {total.other}), tests {tests}/{caps['tests']}")
+    if short:
+        print(f"ratio: test SLOC {tests} is under {caps['test_ratio']:g} x credited core {core}")
+    verdict = "ratio" if short else ("ok" if not over else ("stacked" if stacked else "over: " + ", ".join(over)))
+    print(f"verdict: {verdict}")
+    return 0 if verdict in ("ok", "stacked") else 1
+
+
+def record(kind, reason):
+    LOG.parent.mkdir(parents=True, exist_ok=True)
+    branch = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                            capture_output=True, text=True).stdout.strip()
+    entry = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+             "repo": os.getcwd(), "branch": branch, "kind": kind, "reason": reason}
+    with LOG.open("a") as handle:
+        handle.write(json.dumps(entry) + "\n")
+
+
+def override(args):
+    record("override", args.reason)
+    print("override recorded")
+    return 0
+
+
+def report(args):
+    cutoff = datetime.now(timezone.utc) - timedelta(days=args.days)
+    rows = []
+    if LOG.exists():
+        for line in LOG.read_text().splitlines():
+            entry = json.loads(line)
+            if datetime.fromisoformat(entry["at"]) >= cutoff:
+                rows.append(entry)
+    caps = limits()
+    print(f"PR size caps: core {caps['core']}, tests {caps['tests']}; {len(rows)} override(s) in the last {args.days} days")
+    for entry in rows:
+        print(f"  {entry['at'][:10]} {Path(entry['repo']).name} {entry['branch']} "
+              f"{entry.get('kind', 'override')}: {entry['reason']}")
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    run = sub.add_parser("check")
+    run.add_argument("--base", default="origin/main")
+    run.add_argument("--plan", action="append", help="spec or PR body file that may hold a ## Stack section")
+    run.add_argument("--refactor-only", action="store_true", help="waive the test ratio (needs --signoff)")
+    run.add_argument("--signoff", help="the owner's words approving the refactor-only waiver")
+    sub.add_parser("override").add_argument("--reason", required=True)
+    sub.add_parser("report").add_argument("--days", type=int, default=30)
+    args = parser.parse_args()
+    sys.exit({"check": check, "override": override, "report": report}[args.command](args))
+
+
+if __name__ == "__main__":
+    main()

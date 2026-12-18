@@ -1,0 +1,13 @@
+{
+  "core": 2000,
+  "tests": 3500,
+  "test_ratio": 0.5,
+  "doc_credit": 100,
+  "history": [
+    {"date": "2026-11-18", "limit": 4000, "by": "owner", "reason": "starting limit"},
+    {"date": "2026-12-17", "core": 2000, "tests": 2000, "by": "owner",
+     "reason": "It should be 2000 for the core change, and 2000 for the tests"},
+    {"date": "2026-12-17", "core": 2000, "tests": 3500, "test_ratio": 0.5, "doc_credit": 100, "by": "owner",
+     "reason": "Perhaps the test allowance should be raised to 3500. and there should also be a minimum bound of 1:0.5 for core:test lines... SLOC of course. Up to 100 lines of documentation also count as a credit 1:1."}
+  ]
+}
