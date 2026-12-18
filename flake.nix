@@ -33,7 +33,8 @@
               cp -r scripts "$out/libexec/checkset/"
               makeWrapper ${pkgs.python313}/bin/python3 "$out/bin/checkset" \
                 --add-flags "-I $out/libexec/checkset/checkset" \
-                --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.git ]}
+                --prefix PATH : ${pkgs.lib.makeBinPath [ pkgs.git ]} \
+                --run 'export CHECKSET_DART_HELPER="''${CHECKSET_DART_HELPER:-''${XDG_CACHE_HOME:-$HOME/.cache}/checkset/dart-helper}"'
               runHook postInstall
             '';
             meta = {
