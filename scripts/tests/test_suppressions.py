@@ -111,6 +111,34 @@ class Suppressions(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (0, ''))
         self.assertEqual(json.loads(baseline.read_text()), {'a.py': 3, 'gone.py': 0})
 
+    def test_inline_comments_and_reason_adjacency(self):
+        # why: whole-line kinds cannot separate an inline comment from a string on the same line.
+        # catches: accepting code with a trailing comment as a preceding reason comment line.
+        self.commit({'a.py': 'x = "# noqa: E402"  # noqa: F401\n'
+                            'x = 1  # This explains x only\n# noqa: E501\n',
+                     'a.ts': 'const x = "// @ts-ignore"; // @ts-ignore\n',
+                     'a.rs': "fn f<'a>(x: &'a str) {}\n#[allow(dead_code)]\n"})
+        result = self.scan('--all')
+        self.assertEqual((result.returncode, result.stdout), (1,
+            'a.py:1: suppression: no reason for F401\n'
+            'a.py:3: suppression: no reason for E501\n'
+            'a.rs:2: suppression: no reason for dead_code\n'
+            'a.ts:1: suppression: no reason for @ts-ignore\n'))
+
+    def test_baseline_checks_unchanged_excess_and_explicit_update(self):
+        # why: a stale small baseline must gate unexplained existing excess even on an empty diff.
+        # catches: applying the baseline only to paths with additions.
+        self.commit({'a.py': '# noqa: E402\n# noqa: F401\n'})
+        baseline = self.repo / 'baseline.json'
+        baseline.write_text('{"a.py": 1}\n')
+        result = self.scan('--base', 'HEAD', '--baseline', baseline)
+        self.assertEqual((result.returncode, result.stdout), (1,
+            'a.py:1: suppression: count 2 exceeds baseline 1 without reasons\n'))
+        self.commit({'a.py': '# noqa: E402\n# noqa: F401  (plugin registration)\n'})
+        result = self.scan('--base', 'HEAD', '--baseline', baseline)
+        self.assertEqual((result.returncode, result.stdout, baseline.read_text()),
+                         (0, '', '{"a.py": 1}\n'))
+
     def test_bad_baseline_and_bad_revision_are_tool_errors(self):
         # why: malformed state must not turn into a clean result or overwrite the baseline.
         # catches: accepting bool, negative or non-integer baseline counts.

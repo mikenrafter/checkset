@@ -199,7 +199,7 @@ class Cli(unittest.TestCase):
         # why: misspelling a check must never look like a clean scan.
         result = self.run_cli("unknown")
         self.assertEqual((result.returncode, result.stdout, result.stderr),
-                         (2, "", "usage: checkset <check> [args]\nchecks: comment-density, core-lines, core_lines, doc-refs, naming-check, phase-name-scan, pr-size, structure-scan\n"))
+                         (2, "", "usage: checkset <check> [args]\nchecks: comment-density, core-lines, core_lines, doc-refs, naming-check, phase-name-scan, pr-size, structure-scan, suppressions\n"))
 
 
 if __name__ == "__main__":

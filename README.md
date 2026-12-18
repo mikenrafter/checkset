@@ -30,6 +30,8 @@ checkset structure-scan path/to/source.dart # Scan explicit files.
 checkset pr-size check --base main # Check size caps and the test-to-core ratio.
 checkset phase-name-scan --repo /path/to/project --base main # Find workflow names in changes.
 checkset doc-refs --repo /path/to/project --base main # Check added Markdown references.
+checkset suppressions --repo /path/to/project --base main # Require reasons for added suppressions.
+checkset suppressions --repo /path/to/project --all # Inspect all existing suppressions.
 checkset doc-refs --repo /path/to/project --all # Check all Markdown links and anchors.
 checkset doc-refs --repo /path/to/project --all --loose # Include paths, citations and symbols.
 checkset naming-check --repo /path/to/project --base main --json # Report declaration naming.
@@ -70,6 +72,14 @@ lookup in tracked source, including shebang scripts; it does not resolve scope, 
 symbols require both identifiers somewhere in source. Short filenames must be
 relative to the document or repository root. Historical notes and external API
 mentions can therefore produce findings. No stale-reference baseline is stored.
+
+`suppressions` requires a reason beside each added directive or in a comment
+on the immediately preceding line. It recognizes Dart ignores, Python noqa/type/
+Pyright/pylint ignores, JS/TS type and ESLint ignores, Rust allow attributes,
+Kotlin/Java suppression annotations, and shellcheck disables. Strings, fixtures
+and generated files are skipped; real test source is included. `--all` checks
+all committed suppressions without requiring a base. See the [suppression
+contract](docs/contracts.md#suppressions) for baseline precedence and limits.
 
 ## For agents and contributors
 

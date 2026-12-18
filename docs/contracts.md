@@ -13,6 +13,7 @@ stdout, stderr and exit status. An unknown check or missing check exits 2;
 | `pr-size` | `check --base REV`, `--plan FILE`, `--refactor-only --signoff TEXT`; `override --reason TEXT`; `report --days N` | Existing size, ratio, verdict and override reports. | 0 allowed, 1 cap or ratio failure, 2 invocation or Git failure |
 | `phase-name-scan` | `--repo DIR`, `--base REV`, `--head REV` or range; `--spec FILE`, `--allow REGEX`, `--mstack DIR`, `--list-words`, `--json` | Existing phase, model, spec and rollout diagnostics or JSON. | 0 clean, 1 hits, 2 invocation or Git failure |
 | `doc-refs` | `--base REV`, `--repo DIR`, `--all`, `--loose` | `file:line: doc-ref: <kind>: <reason>` | 0 clean, 1 findings, 2 invocation or Git failure |
+| `suppressions` | `--base REV`, `--repo DIR`, `--all`, `--baseline FILE`, `--update-baseline` | `file:line: suppression: no reason for <rule>` or a per-path count diagnostic. | 0 clean, 1 findings, 2 invocation, Git, parse or baseline error |
 | `naming-check` | `--repo DIR`, `--base REV`, inventory, working-tree, configuration and resolver options | Existing naming text or version-1 JSON. | 0 advisory findings, 1 approved new findings with `--gate`, 2 invocation, coverage, resolver or Git failure |
 
 The core-lines JSON is the single count report shape. Its raw `paths` and `total`
@@ -151,3 +152,43 @@ configuration. Reference-style links, multiline links, indented code blocks,
 full CommonMark parsing and language-aware symbol resolution are outside this
 check. Historical examples, external APIs and abbreviated paths can be noisy;
 `--all` is an inventory to inspect, not a clean-tree adoption gate.
+
+## Suppressions
+
+`suppressions` reads committed HEAD. The default selection is added directive
+lines since merge-base of `--base` and HEAD, with `origin/main` as the default.
+For multiline attributes, adding any line of the attribute selects it. Renames
+count as delete/add. `--all` checks every directive without resolving a base.
+Reasons may follow the rule list or occupy the immediately preceding comment
+line. For example, `# noqa: E402  (plugin registration requires import order)`
+and `// ignore: unused_import — required by generated registration` qualify.
+A rule list, blank line, or preceding suppression does not itself supply a reason.
+Reason detection checks for explanatory text, not the truth of the explanation.
+
+Order of precedence:
+
+1. Selected directives always need reasons, even below a baseline count.
+2. `--baseline FILE` additionally limits unexplained existing suppressions per
+   path. It is a JSON object such as `{"lib/a.dart": 2}`; values must be
+   nonnegative integers. Count one directive, including a multi-rule directive,
+   as one suppression. A path may exceed its stored total only when reasoned
+   directives cover the excess. Missing paths have a limit of zero.
+3. Only a successful scan with `--update-baseline` rewrites the baseline. Each
+   existing entry becomes the smaller of its stored count and its HEAD count;
+   removed paths become zero. New paths and increases are never written. Without
+   a baseline only the reason rule applies. Create an initial baseline explicitly
+   as a JSON count map; updates cannot establish new allowances.
+
+Dart/Python reuse standards line kinds when available and lexical scanning to
+separate inline comments from literals. Fallback mode uses the same literal
+scanner without an AST provider. Other requested languages use lexical
+scanning. Python tokenization errors and standards parse errors exit 2. Rust
+`#[allow(...)]`/`#![allow(...)]` and Kotlin/Java `@Suppress(...)`/
+`@SuppressWarnings(...)` are recognized as code annotations. Shell heredoc
+bodies and quoted strings are excluded. Common test-fixture and generated-path
+exclusions come from core_lines; actual test code remains eligible.
+
+This is a lexical check, not a compiler or linter configuration interpreter.
+It does not follow external configuration, judge reason quality, expand
+interpolated source, or parse JavaScript regex literals and JSX as a full grammar.
+Directives must start a comment, and block comments must start with the directive.

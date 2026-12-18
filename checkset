@@ -6,7 +6,7 @@ import sys
 
 CHECKS = {"core-lines": "core-lines", "core_lines": "core-lines",
           "comment-density": "comment-density", "structure-scan": "structure-scan",
-          "pr-size": "pr-size", "phase-name-scan": "phase-name-scan",
+          "suppressions": "suppressions", "pr-size": "pr-size", "phase-name-scan": "phase-name-scan",
           "naming-check": "naming-check", "doc-refs": "doc-refs"}
 
 
