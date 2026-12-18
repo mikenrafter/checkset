@@ -1,0 +1,79 @@
+#!/usr/bin/env -S python3 -I
+"""Report declarations touched by added or deleted lines between two exact revisions."""
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from core_lines import blocks
+from git_input import git, source_text
+
+HUNK = re.compile(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@', re.MULTILINE)
+
+
+def changed_declarations(repo, base, head):
+    """Attribute each changed line to every enclosing declaration on its own side.
+
+    Classes include changes in their methods. Old and new declarations are joined
+    by path, kind and qualified name; renames remain two distinct declarations.
+    Git and parser errors propagate rather than returning partial measurements.
+    """
+    paths = git(repo, 'diff', '--name-only', '-z', '--no-renames', '--no-ext-diff', base, head).split('\0')
+    changed = {}
+    for path in filter(None, paths):
+        patch = git(repo, 'diff', '-U0', '--no-color', '--no-renames', '--no-ext-diff',
+                    '--no-textconv', base, head, '--', path)
+        removed, added = set(), set()
+        for match in HUNK.finditer(patch):
+            old_start, old_count, new_start, new_count = match.groups()
+            removed.update(range(int(old_start), int(old_start) + int(old_count or 1)))
+            added.update(range(int(new_start), int(new_start) + int(new_count or 1)))
+        for revision, lines, side in ((base, removed, 'deleted'), (head, added, 'added')):
+            if not lines:
+                continue
+            text = source_text(repo, revision, path)
+            if text is None:
+                continue
+            declarations = blocks(text, path)
+            for declaration in declarations:
+                count = sum(declaration.start <= line <= declaration.end for line in lines)
+                if not count:
+                    continue
+                parents = sorted((parent for parent in declarations
+                                  if parent.start <= declaration.start and parent.end >= declaration.end
+                                  and ((parent.start, parent.end) != (declaration.start, declaration.end)
+                                       or parent.kind == "class" and declaration.kind == "method")),
+                                 key=lambda parent: (parent.start, -parent.end))
+                name = '.'.join([parent.name for parent in parents] + [declaration.name])
+                key = (path, declaration.kind, name)
+                row = changed.setdefault(key, {'path': path, 'kind': declaration.kind, 'name': name,
+                                               'added': 0, 'deleted': 0})
+                row[side] += count
+    return [changed[key] for key in sorted(changed, key=lambda key: (key[0], key[2], key[1]))]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--repo', default='.')
+    parser.add_argument('--base', required=True)
+    parser.add_argument('--head', required=True)
+    parser.add_argument('--json', action='store_true')
+    args = parser.parse_args()
+    try:
+        declarations = changed_declarations(args.repo, args.base, args.head)
+    except RuntimeError as error:
+        print(f'changed-decls: {error}', file=sys.stderr)
+        return 2
+    if args.json:
+        print(json.dumps(declarations, sort_keys=True))
+    else:
+        for declaration in declarations:
+            print(f"{declaration['path']}:{declaration['name']}  {declaration['kind']}  "
+                  f"added={declaration['added']}  deleted={declaration['deleted']}")
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

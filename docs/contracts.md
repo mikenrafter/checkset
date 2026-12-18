@@ -192,3 +192,17 @@ This is a lexical check, not a compiler or linter configuration interpreter.
 It does not follow external configuration, judge reason quality, expand
 interpolated source, or parse JavaScript regex literals and JSX as a full grammar.
 Directives must start a comment, and block comments must start with the directive.
+
+## Changed declarations
+
+`checkset changed-decls --repo DIR --base A --head B --json` compares the two
+committed revisions directly, without a merge-base. It emits a JSON list with
+`path`, `kind` (`class` or `method`), qualified `name`, `added`, and `deleted`.
+A declaration includes added lines within its span at B and deleted lines within
+its span at A. Classes include their methods' changes, so summing declaration
+counts does not yield a file's diff size. Renamed declarations have separate old
+and new entries. File renames count as deletion plus addition. Output is sorted
+by path and qualified name. Dart and Python use the same optional pattern-core
+standards provider and fallback warning as core-lines; other languages use its
+hand parser. Unsupported files yield no declarations. Git or parse failures exit
+2; unreadable UTF-8 blobs are skipped with a warning.

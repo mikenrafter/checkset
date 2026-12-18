@@ -1,0 +1,11 @@
+--- a/scripts/changed-decls
++++ b/scripts/changed-decls
+@@ -46,7 +46,7 @@
+                                   and ((parent.start, parent.end) != (declaration.start, declaration.end)
+                                        or parent.kind == "class" and declaration.kind == "method")),
+                                  key=lambda parent: (parent.start, -parent.end))
+-                name = '.'.join([parent.name for parent in parents] + [declaration.name])
++                name = declaration.name
+                 key = (path, declaration.kind, name)
+                 row = changed.setdefault(key, {'path': path, 'kind': declaration.kind, 'name': name,
+                                                'added': 0, 'deleted': 0})

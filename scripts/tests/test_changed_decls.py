@@ -34,7 +34,7 @@ class ChangedDeclarations(unittest.TestCase):
 
     def test_literal_edit_move_add_and_delete(self):
         # why: both revision spans must attribute deletions, moves and body-only edits.
-        # catches: looking only at head spans, or naming methods without their owning class.
+        # catches: looking only at head spans. [patch: scripts/tests/mutations/changed-decls-head-only.patch]
         base = self.commit('class A:\n    def edit(self):\n        old = 1\n        return old\n\n'
                            '    def move(self):\n        return 2\n\n'
                            '    def gone(self):\n        return 3\n\nclass B:\n    pass\n')
@@ -86,3 +86,12 @@ class ChangedDeclarations(unittest.TestCase):
         self.assertEqual(self.changed(base, head), [
             {'path': 'fresh.py', 'kind': 'method', 'name': 'kept', 'added': 2, 'deleted': 0},
             {'path': 'odd\tname.py', 'kind': 'method', 'name': 'gone', 'added': 0, 'deleted': 2}])
+
+    def test_single_line_class_qualifies_its_method(self):
+        # why: class and method spans can be identical on a compact declaration.
+        # catches: dropping the owning class. [patch: scripts/tests/mutations/changed-decls-unqualified.patch]
+        base = self.commit('class Reader { int read() { return 1; } }\n', 'compact.java')
+        head = self.commit('class Reader { int read() { return 2; } }\n', 'compact.java')
+        self.assertEqual(self.changed(base, head), [
+            {'path': 'compact.java', 'kind': 'class', 'name': 'Reader', 'added': 1, 'deleted': 1},
+            {'path': 'compact.java', 'kind': 'method', 'name': 'Reader.read', 'added': 1, 'deleted': 1}])

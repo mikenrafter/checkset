@@ -1,0 +1,11 @@
+--- a/scripts/changed-decls
++++ b/scripts/changed-decls
+@@ -30,7 +30,7 @@
+             old_start, old_count, new_start, new_count = match.groups()
+             removed.update(range(int(old_start), int(old_start) + int(old_count or 1)))
+             added.update(range(int(new_start), int(new_start) + int(new_count or 1)))
+-        for revision, lines, side in ((base, removed, 'deleted'), (head, added, 'added')):
++        for revision, lines, side in ((head, added, 'added'),):
+             if not lines:
+                 continue
+             text = source_text(repo, revision, path)
