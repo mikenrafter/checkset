@@ -21,7 +21,7 @@ DIRECTIVES = {
     'ts': r'@ts-(?:ignore|expect-error)\b|eslint-disable(?:-next-line|-line)?\b',
     'hash': r'shellcheck\s+disable=',
 }
-RULE = r'[A-Za-z_@][\w@./-]*|\d+'
+RULE = r'type=lint|[A-Za-z_@][\w@./-]*(?:::[\w]+)*|\d+'
 RULES = re.compile(r'\s*(' + RULE + r')(?:\s*,\s*(' + RULE + r'))*')
 
 
@@ -138,7 +138,7 @@ def find_suppressions(text, path):
     kinds = None
     code, comments = lexical_parts(text, lang)
     line_at = lambda offset: text.count('\n', 0, offset) + 1
-    pattern = re.compile(r'^\s*(?:' + DIRECTIVES[lang] + ')', re.I) if lang in DIRECTIVES else None
+    pattern = re.compile(r'^\s*(?:' + DIRECTIVES[lang] + ')', re.I if lang == 'python' else 0) if lang in DIRECTIVES else None
     comment_lines = {}
     for start, end, content in comments:
         for number, row in enumerate(content.splitlines(), line_at(start)):
@@ -184,13 +184,15 @@ def find_suppressions(text, path):
             if not code[match.start():match.start() + 1].strip():
                 continue
             number, end_line = line_at(match.start()), line_at(match.end())
-            rules = re.findall(RULE, match[1] if match[1] is not None else match[2])
+            body = match[1] if match[1] is not None else match[2]
+            native_reason = re.search(r'\breason\s*=\s*"([^"]*)"', body) if lang == 'rust' else None
+            rules = re.findall(RULE, body[:native_reason.start()] if native_reason else body)
             end_of_line = text.find('\n', match.end())
             end_of_line = len(text) if end_of_line < 0 else end_of_line
             inline = any(start >= match.end() and start < end_of_line and explanation(content)
                          for start, _, content in comments)
             found.append(Suppression(path, number, end_line, lang, ', '.join(rules),
-                                     inline or previous_reason(number)))
+                                     inline or bool(native_reason and explanation(native_reason[1])) or previous_reason(number)))
     return sorted(found, key=lambda item: item.line)
 
 

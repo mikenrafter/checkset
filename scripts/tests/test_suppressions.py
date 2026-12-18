@@ -139,6 +139,28 @@ class Suppressions(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout, baseline.read_text()),
                          (0, '', '{"a.py": 1}\n'))
 
+    def test_rust_namespaced_rules_and_native_reason(self):
+        # why: Rust lint paths use :: and allow attributes have a built-in reason argument.
+        # catches: splitting a namespaced rule or rejecting Rust's native reason syntax.
+        self.commit({'a.rs': '#[allow(clippy::cast_possible_truncation)]\n'
+                             '#[allow(dead_code, reason = "Exported to external tooling")]\n'})
+        result = self.scan('--all')
+        self.assertEqual((result.returncode, result.stdout), (1,
+            'a.rs:1: suppression: no reason for clippy::cast_possible_truncation\n'))
+
+    def test_dart_directives_are_case_sensitive_and_type_lint_is_a_rule(self):
+        # why: uppercase SQL IGNORE prose is not a Dart ignore directive; type=lint is a rule selector.
+        # catches: case-insensitive Dart matching or interpreting =lint as an explanation.
+        self.commit({'a.dart': '// IGNORE: a refreshed row should win\n'
+                               '// ignore_for_file: type=lint\n'})
+        result = self.scan('--all')
+        self.assertEqual((result.returncode, result.stdout), (0, ''))
+        self.commit({'a.dart': '// IGNORE: a refreshed row should win\n\n'
+                               '// ignore_for_file: type=lint\n'})
+        result = self.scan('--all')
+        self.assertEqual((result.returncode, result.stdout), (1,
+            'a.dart:3: suppression: no reason for type=lint\n'))
+
     def test_bad_baseline_and_bad_revision_are_tool_errors(self):
         # why: malformed state must not turn into a clean result or overwrite the baseline.
         # catches: accepting bool, negative or non-integer baseline counts.
