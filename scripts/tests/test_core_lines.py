@@ -107,6 +107,15 @@ class Credit(unittest.TestCase):
     def test_credited_never_negative(self):
         self.assertEqual(cl.Count(code=1, comments=10).credited, 0)
 
+    def test_total_credits_docs_and_preserves_other_after_floor(self):
+        # why: every budget uses the same total; docs cannot cancel config additions.
+        # catches: source-only totals, missing other lines, or flooring after adding other.
+        for count, expected in [(cl.Count(code=240, comments=100, docs=50, other=20), 160),
+                                (cl.Count(code=10, docs=150, other=20), 20),
+                                (cl.Count(code=240, docs=150, other=20), 160)]:
+            with self.subTest(count=count):
+                self.assertEqual(count.credited_core(), expected)
+
     def test_count_added_only_counts_added_lines(self):
         added = {6, 9, 10, 11}  # comment, blank in body, code, code
         count = cl.count_added(DART, added, "lib/a.dart")
