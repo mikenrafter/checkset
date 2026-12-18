@@ -73,7 +73,7 @@ def generated(path):
     return bool(set(Path(path).parts) & GENERATED_DIRS) or path.endswith(GENERATED_SUFFIXES)
 
 
-def references(document, text):
+def references(document, text, loose=False):
     for number, line in prose_lines(text):
         spans = list(CODE.finditer(line))
         # Code spans in labels or surrounding a Markdown example are not links.
@@ -86,6 +86,8 @@ def references(document, text):
             if skip(path) and path or skip(anchor) and anchor:
                 continue
             yield Reference(document, number, "link", value, path, unquote(anchor))
+        if not loose:
+            continue
         for match in BARE_CITATION.finditer(line):
             prefix = re.search(r"\S*$", line[:match.start()]).group()
             if skip(match.group(1)) or any(char in prefix for char in "<>*?{}"):
@@ -188,8 +190,8 @@ class Snapshot:
         if any(generated(path) or path in ignored for path in candidates):
             return None
         target = next((path for path in candidates if path in self.paths), None)
-        if target is None and reference.kind == "path":
-            if any(any(path.startswith(candidate.rstrip("/") + "/") for path in self.paths)
+        if target is None and reference.kind in {"path", "link"}:
+            if any(candidate == "." or any(path.startswith(candidate.rstrip("/") + "/") for path in self.paths)
                    for candidate in candidates):
                 return None
         if target is None:
@@ -227,11 +229,11 @@ def selection(repo, base):
     return added, removed
 
 
-def scan(repo, base="origin/main", all_files=False):
+def scan(repo, base="origin/main", all_files=False, loose=False):
     added, removed = ({}, set()) if all_files else selection(repo, base)
     snapshot = Snapshot(repo)
     refs = [ref for path in sorted(snapshot.texts) if path.lower().endswith(".md")
-            for ref in references(path, snapshot.texts[path])]
+            for ref in references(path, snapshot.texts[path], loose)]
     candidates = sorted({path for ref in refs if ref.kind != "symbol" for path in snapshot.candidates(ref) if not external(path)}
                         | {ref.document for ref in refs})
     ignored = set()
@@ -257,9 +259,10 @@ def main(argv=None):
     parser.add_argument("--base", default="origin/main", metavar="REV")
     parser.add_argument("--repo", default=".", metavar="DIR")
     parser.add_argument("--all", action="store_true", help="scan every tracked Markdown file")
+    parser.add_argument("--loose", action="store_true", help="also check backticked paths, line citations and symbols")
     args = parser.parse_args(argv)
     try:
-        findings = list(scan(args.repo, args.base, args.all))
+        findings = list(scan(args.repo, args.base, args.all, args.loose))
         for reference, reason in findings:
             print(f"{reference.document}:{reference.line}: doc-ref: {reason}")
         return int(bool(findings))

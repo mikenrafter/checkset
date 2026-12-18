@@ -30,7 +30,8 @@ checkset structure-scan path/to/source.dart # Scan explicit files.
 checkset pr-size check --base main # Check size caps and the test-to-core ratio.
 checkset phase-name-scan --repo /path/to/project --base main # Find workflow names in changes.
 checkset doc-refs --repo /path/to/project --base main # Check added Markdown references.
-checkset doc-refs --repo /path/to/project --all # Inventory all Markdown references.
+checkset doc-refs --repo /path/to/project --all # Check all Markdown links and anchors.
+checkset doc-refs --repo /path/to/project --all --loose # Include paths, citations and symbols.
 checkset naming-check --repo /path/to/project --base main --json # Report declaration naming.
 ```
 
@@ -62,10 +63,10 @@ selects live mstack vocabulary. Naming checks need Dart analyzer or Pyright
 resolvers and retain their own policy, history and baseline formats. See
 [naming setup](scripts/naming_check/ADAPTERS.md). No unified finding schema exists.
 
-`doc-refs` checks links, heading anchors, backticked repository paths, line
-citations and backticked `<name>()` or `<Class>.<member>` symbols against committed
-HEAD. Symbol checking is plain text identifier lookup in tracked source, including
-shebang scripts; it does not resolve scope, imports or external APIs. Dotted
+`doc-refs` checks Markdown links and heading anchors against committed HEAD.
+`--loose` also checks backticked repository paths, line citations and backticked
+`<name>()` or `<Class>.<member>` symbols. Symbol checking is plain text identifier
+lookup in tracked source, including shebang scripts; it does not resolve scope, imports or external APIs. Dotted
 symbols require both identifiers somewhere in source. Short filenames must be
 relative to the document or repository root. Historical notes and external API
 mentions can therefore produce findings. No stale-reference baseline is stored.
