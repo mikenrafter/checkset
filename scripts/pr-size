@@ -38,7 +38,7 @@ def measure(base):
     except RuntimeError as error:
         print(f"pr-size: {error}", file=sys.stderr)
         sys.exit(2)
-    core = total.credited_core(limits()["doc_credit"]) + total.other
+    core = total.credited_core(limits()["doc_credit"])
     return core, total.tests, total
 
 

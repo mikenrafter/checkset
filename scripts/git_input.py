@@ -64,5 +64,5 @@ def added_lines(repo, old, new, anchors=False):
 
 
 def merge_base(repo, base, head="HEAD", **options):
-    """Resolve the common ancestor of base and HEAD, or raise RuntimeError."""
+    """Resolve the common ancestor of base and head, or raise RuntimeError."""
     return git(repo, "merge-base", base, head, **options).strip()

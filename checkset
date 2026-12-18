@@ -5,7 +5,9 @@ from pathlib import Path
 import sys
 
 CHECKS = {"core-lines": "core-lines", "core_lines": "core-lines",
-          "comment-density": "comment-density", "structure-scan": "structure-scan"}
+          "comment-density": "comment-density", "structure-scan": "structure-scan",
+          "pr-size": "pr-size", "phase-name-scan": "phase-name-scan",
+          "naming-check": "naming-check"}
 
 
 def main():

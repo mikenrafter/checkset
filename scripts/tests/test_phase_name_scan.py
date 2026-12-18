@@ -324,9 +324,9 @@ class PhaseNameScanFixturesTest(unittest.TestCase):
             words = {h["word"] for h in json.loads(flagged.stdout)["hits"]}
             self.assertEqual(words, {"8F", "REQ-42", "F9-1"})
 
-    def test_word_lists_derive_live_from_mstack_sources(self):
-        # WHY: process words must stay current as mstack's build-loop, lexicon, and
-        # review-ledger evolve, rather than relying only on a frozen list.
+    def test_bundled_and_live_word_lists_preserve_mstack_terms(self):
+        # WHY: the bundled vocabulary preserves source terms; explicit mstack inputs
+        # must also discover new rituals and review-ledger verbs.
         # catches: hard-coding the word list instead of reading mstack files
         live = MOD.build_word_lists()
         self.assertIn("hardening", live.process_standalone)

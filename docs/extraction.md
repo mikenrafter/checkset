@@ -62,3 +62,83 @@ always executes nine literal cases. The six inherited prose-only `catches`
 annotations are unreplayable by tq; the three mutations above were replayed
 separately. The Nix shell example was not executed; all Python test commands and
 local CLI help were executed.
+
+## Step 2: size and naming checks
+
+Source for these moves: mstack `93eac4342170a9cce4d706152b3fbf92b8917f83`.
+Mstack's checkout and HEAD were unchanged by this work. No remote was added and
+nothing was pushed. Commits `791a260`, `fb63fb4` and `48b9223` move pr-size,
+phase-name-scan and naming-check respectively. `7c754f6` extracts their shared
+Git operations. The final step adds umbrella dispatch and reconciles counting.
+
+Tests use isolated unittest discovery as above, selecting `test_pr_size.py`,
+`test_phase_name_scan.py` and `test_naming*.py` for the per-check runs.
+
+| Check | Mstack baseline | Moved | After shared Git extraction |
+| --- | --- | --- | --- |
+| pr-size | 11 passed | 11 passed | 11 passed |
+| phase-name-scan | 13 passed | 13 passed | 13 passed |
+| naming-check | 49 run, 6 skipped | 47 run, 6 skipped | 47 run, 6 skipped |
+
+Two naming tests remain in mstack: resolver setup/handback documentation and the
+build-loop skill word cap. The moved severity test retains its behavior checks
+while its naming-reference assertion stays in the mstack copy. Adapter setup,
+Dart manifests and source, and real-name fixtures move with the engine. Six
+live Dart/Pyright tests skip because the required resolver configuration is
+absent; these results do not establish live resolver equivalence.
+
+The standalone suite ran 107 tests before and after shared extraction, with six
+skips in each run. The final suite adds one count reconciliation test. The CLI
+forwarding table now also exercises help and missing-base failures for all three
+new commands. `--help` matches all three source commands byte for byte.
+
+### Differential runs
+
+Each comparison checks the complete tuple of exit code, stdout bytes and stderr
+bytes. The moved scripts were compared directly, then compared after shared
+extraction, then through the final umbrella command.
+
+| Repository/range | pr-size | phase-name-scan | naming-check |
+| --- | --- | --- | --- |
+| edge, base main, initial move | identical, exit 1 | identical, exit 1 | identical, exit 2 |
+| mstack, base HEAD~40, all stages | identical, exit 0 | identical, exit 1 | identical, exit 2 |
+| edge, base HEAD~1, shared/final | identical, exit 0 | identical, exit 0 | identical, exit 2 |
+
+Naming reaches the same missing Dart resolver error in both repositories and
+copies. The initial edge phase comparison includes 120,348 stdout bytes, while
+the mstack phase comparison includes 439. The full `--list-words --json` report
+also matches the source. Lexicon-only and missing `--mstack` directory
+fallbacks match too. Phase's current derived vocabulary is bundled as
+`phase_vocabulary.json`; explicit `--mstack` inputs continue to read live files,
+including synthetic additions exercised by the moved test. This removes the
+installed skill-tree dependency without copying workflow implementations.
+
+Git execution, text/binary handling, existing failure-message styles, merge-base
+resolution with an optional head, and the hunk-header regex now live in
+`git_input.py`. Per-check path filters, rename policy, chunking, batch reads and
+working-tree selection stay in their existing engines.
+
+### Count reconciliation and red/green evidence
+
+The two commands already used `core_lines.diff_counts`, but provisional JSON
+used the source-only `Count.credited`. Pr-size also applied documentation credit
+and counted non-source additions. Both now use `Count.credited_core` for the
+aggregate, reading the same documentation credit from `pr_size_limits.json`.
+The single JSON shape keeps its existing fields and changes `total.credited` to
+that reconciled value. Pr-size's text, policy and exit behavior are unchanged.
+
+The new CLI regression failed before the change: 130 code lines, four comments,
+120 added doc lines and seven data lines reported 128 instead of 35. The
+independently calculated expectation is 130 - 2 - 100 + 7 = 35. The nine-test CLI
+suite then passed, and the full suite ran 108 tests with six resolver skips.
+Three deliberately replayed faults fail the focused regression: restoring the
+old JSON formula, counting other lines twice in pr-size, and dispatching pr-size
+to core-lines. No fault survived. `tq lint --since 7c754f6` exits 0 with one
+existing justified forwarding-table suppression. `tq catches --worktree` finds
+prose-only annotations unreplayable; the three faults above were replayed
+separately. No resolver was installed, no Nix activation was attempted, and no
+mstack wrappers were changed.
+
+The queued final run completed with exit 0: 108 tests in 139.193 seconds,
+six resolver skips. A final targeted phase run after preserving partial-mstack
+fallbacks passed all 13 tests.

@@ -1,6 +1,6 @@
 # Resolved naming adapters
 
-Read [the naming reference](../../references/naming.md) in full before changing
+Read [the naming reference](../../docs/naming.md) in full before changing
 policy. The CLI checks committed declarations against the merge base.
 `--working-tree` includes staged, unstaged and untracked sources. Pure moves
 retain legacy admission; uncertain moves and repeated bindings stay advisory.
@@ -76,6 +76,8 @@ For residual projects select the executable through `--residual-executable` or
 Run the required resolver fixtures after installing both toolchains:
 
 ```sh
-NAMING_REQUIRE_LIVE=1 python3 -I -m unittest discover -s skills/build-loop/scripts/tests -p 'test_naming_*.py'
+NAMING_REQUIRE_LIVE=1 python3 -I -m unittest discover -s scripts/tests -p 'test_naming_*.py'
 ```
 
+Live resolver tests require the toolchains above. The local extraction tests
+report their resolver skips in the extraction record.

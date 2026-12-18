@@ -452,12 +452,14 @@ def build_word_lists(
     bl_terms = _extract_build_loop_terms(skill_dir)
     lex_process, lex_models = _extract_mstack_lexicon_terms(mstack_root)
     ledger_verbs = _extract_review_ledger_verbs(skill_dir)
-    if skill_dir == SKILL_DIR and mstack_root == MSTACK_ROOT:
+    if skill_dir == SKILL_DIR or mstack_root == MSTACK_ROOT:
         sources = json.loads((SCRIPT_PATH.parent / "phase_vocabulary.json").read_text())
-        bl_terms = sources["build_loop_docs"]
-        lex_process = sources["mstack_lexicon_process"]
-        lex_models = sources["mstack_lexicon_models"]
-        ledger_verbs = sources["review_ledger_verbs"]
+        if skill_dir == SKILL_DIR:
+            bl_terms = sources["build_loop_docs"]
+            ledger_verbs = sources["review_ledger_verbs"]
+        if mstack_root == MSTACK_ROOT:
+            lex_process = sources["mstack_lexicon_process"]
+            lex_models = sources["mstack_lexicon_models"]
 
     for term in bl_terms + lex_process:
         if term in CONTEXTUAL_ONLY_WORDS:

@@ -45,7 +45,7 @@ class Cli(unittest.TestCase):
         self.assertEqual((alias.returncode, alias.stdout, alias.stderr),
                          (result.returncode, result.stdout, result.stderr))
 
-    # tq: allow guarded-assert cases starts with three literal cases and always executes all nine.
+    # tq: allow guarded-assert cases starts with five literal cases and always executes all fifteen.
     def test_dispatch_preserves_full_reports_errors_and_help(self):
         # why: argument forwarding must preserve stdout, stderr and findings versus tool-failure exits.
         (self.repo / "a.dart").write_text("void load() {\n" + "  x();\n" * 58 + "}\n")
@@ -54,7 +54,9 @@ class Cli(unittest.TestCase):
         cases = [("comment-density", ["--base", "base"], 1),
                  ("structure-scan", handlers, 1),
                  ("structure-scan", [*handlers, "--api", FIXTURES / "handlers/shared.dart"], 1)]
-        for check in ("core-lines", "comment-density", "structure-scan"):
+        cases += [("pr-size", ["--help"], 0),
+                  ("pr-size", ["check", "--base", "missing-base"], 2)]
+        for check in ("core-lines", "comment-density", "structure-scan", "phase-name-scan", "naming-check"):
             cases += [(check, ["--help"], 0), (check, ["--base", "missing-base"], 2)]
         for check, args, status in cases:
             with self.subTest(check=check, args=args):
@@ -149,11 +151,29 @@ class Cli(unittest.TestCase):
         self.assertEqual(json.loads(result.stdout),
                          {"paths": {"kept.py": counts}, "total": {**counts, "credited": 2}})
 
+    def test_count_json_and_pr_size_agree_on_docs_and_data(self):
+        # why: provisional JSON omitted the documentation credit and non-source additions.
+        # catches: core-lines reports only source credit, or pr-size adds data twice.
+        (self.repo / "a.py").write_text("x = 1\n" * 130 + "# note\n" * 4)
+        (self.repo / "README.md").write_text("documentation\n" * 120)
+        (self.repo / "settings.json").write_text("entry\n" * 7)
+        (self.repo / "test_sample.py").write_text("assert True\n" * 40)
+        self.commit()
+        counted = self.run_cli("core-lines", "--base", "base")
+        sized = self.run_cli("pr-size", "check", "--base", "base")
+        # 130 code - 4/2 comments - min(100, 120) docs + 7 data = 35 core.
+        self.assertEqual((counted.returncode, counted.stderr), (0, ""))
+        self.assertEqual(json.loads(counted.stdout)["total"],
+                         {"code": 130, "comments": 4, "body_blanks": 0, "tests": 40,
+                          "docs": 120, "other": 7, "credited": 35})
+        self.assertEqual((sized.returncode, sized.stdout, sized.stderr),
+                         (0, "core 35/2000 (code 130, comments 4, in-body blanks 0, docs 120, other 7), tests 40/3500\nverdict: ok\n", ""))
+
     def test_unknown_check_is_an_invocation_error(self):
         # why: misspelling a check must never look like a clean scan.
         result = self.run_cli("unknown")
         self.assertEqual((result.returncode, result.stdout, result.stderr),
-                         (2, "", "usage: checkset <check> [args]\nchecks: comment-density, core-lines, core_lines, structure-scan\n"))
+                         (2, "", "usage: checkset <check> [args]\nchecks: comment-density, core-lines, core_lines, naming-check, phase-name-scan, pr-size, structure-scan\n"))
 
 
 if __name__ == "__main__":

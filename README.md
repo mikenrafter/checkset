@@ -1,6 +1,6 @@
 # checkset
 
-Portable project checks for code line counts, comment density and class structure.
+Portable project checks for change size, comments, structure and naming.
 
 > Local scaffold. No release, Nix package or compatibility wrappers are available yet.
 
@@ -25,13 +25,16 @@ checkset core-lines --repo /path/to/project --base main # Print committed line c
 checkset comment-density --repo /path/to/project --base main # Check touched methods and classes.
 checkset structure-scan --repo /path/to/project --base main # Report touched class structure.
 checkset structure-scan path/to/source.dart # Scan explicit files.
+checkset pr-size check --base main # Check size caps and the test-to-core ratio.
+checkset phase-name-scan --repo /path/to/project --base main # Find workflow names in changes.
+checkset naming-check --repo /path/to/project --base main --json # Report declaration naming.
 ```
 
 Replace the example paths with your project's paths. Each check accepts `--help`.
 The `core_lines` command is an alias for `core-lines`.
 
-Core lines are added code lines, reduced by comment and in-body blank-line
-credits. Comment density checks the comment count against method and class size.
+Credited core lines are added code lines, reduced by comment, in-body blank-line
+and capped documentation credits, plus non-source additions. Comment density checks the comment count against method and class size.
 Structure scanning measures caller knowledge, repeated call chains and repeated
 state declarations. [Command contracts](docs/contracts.md) describes their limits
 and [the lexicon](docs/lexicon.md) defines the measurements.
@@ -47,13 +50,18 @@ range, preserving its original behavior.
 The parsers use heuristics. Unsupported source languages are skipped by Git-mode
 density and structure checks. Explicit structure scans can produce no classes
 for unsupported inputs. A clean report is not proof of architectural quality.
-The `core-lines` JSON shape is provisional until the generic `pr-size` measurement
-moves here and the two outputs are reconciled. There are no stored finding
-baselines or unified finding schema in this scaffold.
+`core-lines` and `pr-size` share the credited-core formula and documentation
+credit from `scripts/pr_size_limits.json`. The JSON report retains raw path
+counts and one aggregate credited total. PR caps and signoff logging remain
+pr-size policy. Phase scanning bundles the extracted vocabulary; `--mstack DIR`
+selects live mstack vocabulary. Naming checks need Dart analyzer or Pyright
+resolvers and retain their own policy, history and baseline formats. See
+[naming setup](scripts/naming_check/ADAPTERS.md). No unified finding schema exists.
 
 ## For agents and contributors
 
-No build step or third-party Python dependencies are required.
+The line, density, structure, size and phase checks need Python and Git. Naming
+checks also need their language resolvers; Dart dependencies require `dart pub get`.
 
 ```sh
 python3 -I -m unittest discover -s scripts/tests # Run the engine and CLI tests.

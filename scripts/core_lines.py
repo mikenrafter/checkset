@@ -71,8 +71,8 @@ class Count:
         return max(0, self.code - self.comments // 2 - self.body_blanks // 3)
 
     def credited_core(self, doc_credit=0):
-        """credited, minus up to doc_credit changed documentation lines (pr-size, SB 8)."""
-        return max(0, self.credited - min(doc_credit, self.docs))
+        """Source credit minus capped added docs, plus non-source additions (SB 8)."""
+        return max(0, self.credited - min(doc_credit, self.docs)) + self.other
 
     def add(self, other):
         for name in ("code", "comments", "body_blanks", "tests", "docs", "other"):
