@@ -1,0 +1,66 @@
+[
+  {
+    "repository": "edge",
+    "revision": "a96053fed3d901b7e3da22db48a0a287372551eb",
+    "path": "lib/models/payloads.dart",
+    "line": 36,
+    "source": "class TodayData {",
+    "name": "TodayData"
+  },
+  {
+    "repository": "edge",
+    "revision": "a96053fed3d901b7e3da22db48a0a287372551eb",
+    "path": "lib/models/payloads.dart",
+    "line": 201,
+    "source": "class CoachData {",
+    "name": "CoachData"
+  },
+  {
+    "repository": "edge",
+    "revision": "a96053fed3d901b7e3da22db48a0a287372551eb",
+    "path": "lib/models/payloads.dart",
+    "line": 269,
+    "source": "class StressData {",
+    "name": "StressData"
+  },
+  {
+    "repository": "edge",
+    "revision": "a96053fed3d901b7e3da22db48a0a287372551eb",
+    "path": "lib/models/app_status.dart",
+    "line": 5,
+    "source": "class UpdateInfo {",
+    "name": "UpdateInfo"
+  },
+  {
+    "repository": "edge",
+    "revision": "a96053fed3d901b7e3da22db48a0a287372551eb",
+    "path": "lib/models/app_status.dart",
+    "line": 47,
+    "source": "class BannerInfo {",
+    "name": "BannerInfo"
+  },
+  {
+    "repository": "edge",
+    "revision": "a96053fed3d901b7e3da22db48a0a287372551eb",
+    "path": "lib/app.dart",
+    "line": 49,
+    "source": "class _OpenStrapAppState extends State<OpenStrapApp> with WidgetsBindingObserver {",
+    "name": "_OpenStrapAppState"
+  },
+  {
+    "repository": "edge",
+    "revision": "a96053fed3d901b7e3da22db48a0a287372551eb",
+    "path": "lib/app.dart",
+    "line": 229,
+    "source": "class _Gate extends StatelessWidget {",
+    "name": "_Gate"
+  },
+  {
+    "repository": "edge",
+    "revision": "a96053fed3d901b7e3da22db48a0a287372551eb",
+    "path": "lib/app.dart",
+    "line": 286,
+    "source": "class _Loading extends StatelessWidget {",
+    "name": "_Loading"
+  }
+]

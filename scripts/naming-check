@@ -1,0 +1,8 @@
+#!/usr/bin/env -S python3 -I
+"""Portable naming checker; all findings currently suggest (exit 0), failures exit 2."""
+from pathlib import Path
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from naming_check.cli import main
+if __name__ == '__main__':
+    sys.exit(main())
