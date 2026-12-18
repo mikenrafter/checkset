@@ -182,6 +182,17 @@ class DocRefs(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
             "README.md:1: doc-ref: link: docs/target.md is not a tracked file\n", ""))
 
+    def test_links_to_tracked_directories(self):
+        # why: the default trial flags valid GitHub links to tracked directories.
+        # catches: requiring every Markdown link destination to be a blob.
+        self.write("README.md", "[docs](docs/) [root](.) [source](src)\n[missing](absent/)\n")
+        self.write("docs/read.md", "[parent](../) [root source](../src/)\n[missing](absent/)\n")
+        self.commit()
+        result = self.scan("--all")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
+            "README.md:2: doc-ref: link: absent/ is not a tracked file\n"
+            "docs/read.md:2: doc-ref: link: absent/ is not a tracked file\n", ""))
+
     def test_bad_base_and_nonrepo_are_tool_errors(self):
         # why: an invalid comparison must not be reported as a clean scan or a finding.
         # catches: swallowing Git errors and returning success.
