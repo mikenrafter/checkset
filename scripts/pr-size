@@ -3,7 +3,7 @@
 
 CLAIM(size-count): two caps per PR and per stack layer, counted by build-loop's core_lines over
 `git diff <merge-base>..HEAD` (owner, 2026-12-17, SB 8): credited core lines (added code in source
-files, minus 1 per 2 comment lines, 1 per 3 blank lines in a body, and up to 100 changed doc lines;
+files, minus 1 per 2 comment lines, 1 per 3 blank lines in a body, and up to 100 added doc lines;
 data, config and patch lines outside tests count in full) and test SLOC (test files and co-located
 test regions, no credits). Fixtures, generated files and catalogues are not counted. Test SLOC must
 be at least half the credited core, unless there is no core or the owner signed off a
@@ -27,7 +27,7 @@ LOG = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) /
 
 
 def limits():
-    return json.loads((SCRIPTS / "pr_size_limits.json").read_text())
+    return core_lines.size_limits()
 
 
 def measure(base):
@@ -38,7 +38,7 @@ def measure(base):
     except RuntimeError as error:
         print(f"pr-size: {error}", file=sys.stderr)
         sys.exit(2)
-    core = total.credited_core(limits()["doc_credit"])
+    core = total.credited_core()
     return core, total.tests, total
 
 

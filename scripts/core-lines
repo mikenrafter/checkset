@@ -22,9 +22,8 @@ def main():
         print(f"core-lines: {error}", file=sys.stderr)
         return 2
     total = core_lines.total(counts)
-    doc_credit = json.loads((Path(__file__).resolve().parent / "pr_size_limits.json").read_text())["doc_credit"]
     print(json.dumps({"paths": {path: asdict(count) for path, count in counts.items()},
-                      "total": {**asdict(total), "credited": total.credited_core(doc_credit)}}, sort_keys=True))
+                      "total": {**asdict(total), "credited": total.credited_core()}}, sort_keys=True))
     return 0
 
 

@@ -18,8 +18,8 @@ The core-lines JSON is the single count report shape. Its raw `paths` and `total
 fields are retained. Aggregate `credited` now agrees with pr-size: source code
 minus comment and in-body blank credits, minus up to the configured added-doc
 credit, floored at zero, plus non-source additions. Both use
-`Count.credited_core` and the `doc_credit` in `scripts/pr_size_limits.json`,
-currently 100. This intentionally changes the provisional JSON value for ranges
+`Count.credited_core()` with the `doc_credit` read by `core_lines.size_limits()`
+from `scripts/pr_size_limits.json`. This intentionally changes the provisional JSON value for ranges
 containing documentation or non-source additions. PR-size text and exits stay
 unchanged. `Count.credited` remains the source-only intermediate measurement.
 

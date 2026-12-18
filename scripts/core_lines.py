@@ -3,16 +3,17 @@
 Used by review-ledger (fix-round budget), pr-stacks' pr-size (PR and stack-layer caps),
 comment-density and structure-scan. Read references/line-counts.md for the rules in prose.
 
-Path kinds, first match wins: fixture (never counted), test file (every added line is a test
-line), generated (never counted), documentation (added + deleted lines), source (classified line
-by line), anything else (not counted). Test lines are SLOC: code lines only.
+Path kinds, first match wins: fixture (never counted), test file (added code lines are test
+SLOC), generated (never counted), documentation (added lines only), source (classified line by
+line), anything else (non-blank added lines).
 
 Line kinds in a source file: code, comment or blank. A blank line is "in a body" when it sits
 inside a method or class. Lines in a co-located test region (Rust `#[cfg(test)]` items, Python
 doctest lines) are test lines, not code.
 
 Core lines = added code lines. Credits: every 2 added comment lines take 1 off; every 3 added
-blank lines inside a method or class body take 1 off. Credits floor per total, never below 0.
+blank lines inside a method or class body take 1 off. Then subtract up to the configured
+added-documentation credit, floor at zero, and add non-source lines. All budgets and count reports use Count.credited_core.
 
 The parser is a heuristic, not a compiler. Brace languages (Dart, Kotlin, TypeScript/JavaScript,
 Rust, Java, Swift, Go, C family): strings and comments are skipped; a `{` opens a class when its
@@ -22,6 +23,8 @@ when the header is a balanced `name(...)` that is not a call, a control keyword 
 complete line. Python: `def` and `class` blocks by indentation; docstrings are comments.
 """
 from dataclasses import dataclass, field
+import json
+from pathlib import Path
 import fnmatch
 import re
 
@@ -56,6 +59,11 @@ DOC_EXTENSIONS = (".md", ".rst", ".adoc")
 DOC_DIRS = {"docs", "doc"}
 
 
+def size_limits():
+    """Read the shared caps and documentation credit used by count consumers."""
+    return json.loads((Path(__file__).resolve().parent / "pr_size_limits.json").read_text())
+
+
 @dataclass
 class Count:
     code: int = 0
@@ -63,15 +71,20 @@ class Count:
     body_blanks: int = 0
     tests: int = 0
     docs: int = 0
-    other: int = 0       # non-blank added lines of data, config and patch files (pr-size only)
+    other: int = 0       # non-blank added lines of data, config and patch files
 
     @property
     def credited(self):
         """Core lines after the comment and blank-line credits."""
         return max(0, self.code - self.comments // 2 - self.body_blanks // 3)
 
-    def credited_core(self, doc_credit=0):
-        """Source credit minus capped added docs, plus non-source additions (SB 8)."""
+    def credited_core(self, doc_credit=None):
+        """Source credit minus capped added docs, floored before non-source additions.
+
+        Omitted doc_credit uses the shared PR-size limits for every caller.
+        """
+        if doc_credit is None:
+            doc_credit = size_limits()["doc_credit"]
         return max(0, self.credited - min(doc_credit, self.docs)) + self.other
 
     def add(self, other):
