@@ -79,14 +79,16 @@ class Count:
         """Core lines after the comment and blank-line credits."""
         return max(0, self.code - self.comments // 2 - self.body_blanks // 3)
 
-    def credited_core(self, doc_credit=None):
-        """Source credit minus capped added docs, floored before non-source additions.
-
-        Omitted doc_credit uses the shared PR-size limits for every caller.
-        """
+    def breakdown(self, doc_credit=None):
+        """Credits in lines, separate from raw counts; docs use the shared cap by default."""
         if doc_credit is None:
             doc_credit = size_limits()["doc_credit"]
-        return max(0, self.credited - min(doc_credit, self.docs)) + self.other
+        return {"comments": self.comments // 2, "body_blanks": self.body_blanks // 3,
+                "docs": min(doc_credit, self.docs)}
+
+    def credited_core(self, doc_credit=None):
+        """Apply credits to source, floor at zero, then add non-source lines."""
+        return max(0, self.code - sum(self.breakdown(doc_credit).values())) + self.other
 
     def add(self, other):
         for name in ("code", "comments", "body_blanks", "tests", "docs", "other"):

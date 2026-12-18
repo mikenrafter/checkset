@@ -61,8 +61,10 @@ def check(args):
         record("refactor-only", args.signoff.strip())
         print(f"ratio waived (refactor-only, owner signoff: {args.signoff.strip()})")
         short = False
-    print(f"core {core}/{caps['core']} (code {total.code}, comments {total.comments}, in-body blanks "
-          f"{total.body_blanks}, docs {total.docs}, other {total.other}), tests {tests}/{caps['tests']}")
+    credits = total.breakdown()
+    print(f"core {core}/{caps['core']} = code {total.code} - comments {credits['comments']} "
+          f"- in-body blanks {credits['body_blanks']} - docs {credits['docs']} "
+          f"(source floored at 0) + other {total.other}, tests {tests}/{caps['tests']}")
     if short:
         print(f"ratio: test SLOC {tests} is under {caps['test_ratio']:g} x credited core {core}")
     verdict = "ratio" if short else ("ok" if not over else ("stacked" if stacked else "over: " + ", ".join(over)))

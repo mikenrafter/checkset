@@ -2,19 +2,21 @@
 
 Portable project checks for change size, comments, structure and naming.
 
-> Local scaffold. No release, Nix package or compatibility wrappers are available yet.
-
 These checks previously lived inside mstack's workflow scripts. This repository
 lets projects run them through one command while retaining their existing
-arguments, reports and exit codes. The mstack copies remain available.
+arguments, reports and exit codes. mstack retains compatibility wrappers for one release.
 
 ## Install and use
 
-With Nix, supply Python and Git in a shell:
+With Nix, run the packaged CLI or enter a shell:
 
 ```sh
-nix shell nixpkgs#python3 nixpkgs#git # Provide the runtime dependencies.
+nix run github:mikenrafter/checkset -- --help
+nix shell github:mikenrafter/checkset
 ```
+
+The package supplies Python 3.13 and Git. Naming resolvers are optional and installed separately.
+`nix flake check` runs the suite without network access.
 
 Without Nix: use Python 3.13 (tested; the code targets Python 3.10 or newer) and Git on your PATH. From this checkout:
 
@@ -52,7 +54,7 @@ density and structure checks. Explicit structure scans can produce no classes
 for unsupported inputs. A clean report is not proof of architectural quality.
 `core-lines` and `pr-size` share the credited-core formula and documentation
 credit from `scripts/pr_size_limits.json`. The JSON report retains raw path
-counts and one aggregate credited total. PR caps and signoff logging remain
+counts, separate aggregate credits and one aggregate credited total. PR caps and signoff logging remain
 pr-size policy. Phase scanning bundles the extracted vocabulary; `--mstack DIR`
 selects live mstack vocabulary. Naming checks need Dart analyzer or Pyright
 resolvers and retain their own policy, history and baseline formats. See

@@ -15,16 +15,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base", default="origin/main")
     parser.add_argument("--repo", default=".")
+    parser.add_argument("--head", help="compare base directly to this revision, without merge-base")
+    parser.add_argument("--json", action="store_true", help="emit JSON (the default)")
     args = parser.parse_args()
     try:
-        base = git_input.merge_base(args.repo, args.base)
-        counts = core_lines.diff_counts(args.repo, base, "HEAD")
+        base = args.base if args.head else git_input.merge_base(args.repo, args.base)
+        counts = core_lines.diff_counts(args.repo, base, args.head or "HEAD")
     except RuntimeError as error:
         print(f"core-lines: {error}", file=sys.stderr)
         return 2
     total = core_lines.total(counts)
     print(json.dumps({"paths": {path: asdict(count) for path, count in counts.items()},
-                      "total": {**asdict(total), "credited": total.credited_core()}}, sort_keys=True))
+                      "total": {**asdict(total), "credits": total.breakdown(), "credited": total.credited_core()}}, sort_keys=True))
     return 0
 
 

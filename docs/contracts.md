@@ -20,10 +20,14 @@ minus comment and in-body blank credits, minus up to the configured added-doc
 credit, floored at zero, plus non-source additions. Both use
 `Count.credited_core()` with the `doc_credit` read by `core_lines.size_limits()`
 from `scripts/pr_size_limits.json`. This intentionally changes the provisional JSON value for ranges
-containing documentation or non-source additions. PR-size text and exits stay
-unchanged. `Count.credited` remains the source-only intermediate measurement.
+containing documentation or non-source additions. PR-size exits stay unchanged. Its text report lists credit amounts separately from raw counts.
+The aggregate JSON includes a `credits` object with `comments`, `body_blanks` and `docs`;
+`Count.breakdown()` supplies these amounts for both reports. `Count.credited` remains the source-only intermediate measurement.
 
 ## Git selection
+
+`core-lines --base A --head B --json` compares A directly to B, independent of HEAD
+and without resolving a merge-base. Omit `--head` to retain the default merge-base scope.
 
 For core-lines, pr-size, comment-density and structure-scan, the shared Git
 module resolves the merge-base with HEAD and parses the existing zero-context,
