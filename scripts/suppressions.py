@@ -204,8 +204,9 @@ def find_suppressions(text, path):
     return sorted(found, key=lambda item: item.line)
 
 
-def inventory(repo):
-    paths = git(repo, 'ls-tree', '-rz', '--name-only', 'HEAD').split('\0')
+def inventory(repo, paths=None):
+    tracked = set(git(repo, 'ls-tree', '-rz', '--name-only', 'HEAD').split('\0'))
+    paths = tracked if paths is None else tracked.intersection(paths)
     findings = []
     for path in sorted(filter(None, paths)):
         if is_fixture(path) or is_generated(path):
@@ -239,7 +240,10 @@ def main(argv=None):
     try:
         baseline = load_baseline(args.baseline) if args.baseline else None
         changed = None if args.all else added_lines(args.repo, merge_base(args.repo, args.base), 'HEAD')[0]
-        found = inventory(args.repo)
+        paths = None if changed is None else {path for path, lines in changed.items() if lines}
+        if paths is not None and baseline is not None:
+            paths.update(baseline)
+        found = inventory(args.repo, paths)
         selected = [item for item in found if changed is None or
                     any(line in changed.get(item.path, ()) for line in range(item.line, item.end_line + 1))]
         errors = [f'{item.path}:{item.line}: suppression: no reason for {item.rule}'
