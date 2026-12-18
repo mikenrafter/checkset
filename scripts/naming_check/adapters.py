@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 from urllib.parse import unquote, urlparse
 
+from .dart_helper import dart_package
 from .lsp import Client
 
 
@@ -35,7 +36,7 @@ def analyze(root, files, language):
         dart = os.environ.get('NAMING_DART') or shutil.which('dart')
         if not dart:
             raise RuntimeError('Dart resolver missing; set NAMING_DART to a Flutter SDK dart executable')
-        package = Path(__file__).parent / 'dart'
+        package = dart_package()
         config = package / '.dart_tool/package_config.json'
         if not config.is_file():
             raise RuntimeError(f'Dart adapter dependencies missing; run dart pub get in {package}')

@@ -14,9 +14,16 @@ server command with optional arguments, or `pyright-langserver` on PATH.
 reference resolution always runs live, independently of historical caches.
 Scout-module provisioning will follow separately.
 
-Dart naming requires a writable source checkout because `dart pub get` writes
-configuration beside the bundled helper. It does not work from a read-only
-install, including a Nix package.
+For a read-only install such as a Nix package, set
+`CHECKSET_DART_HELPER=/writable/dir`. The first Dart check copies the bundled
+pubspec, lockfile and `bin/` sources there, then reports the `dart pub get`
+command to run in that directory. Keep the override set for subsequent checks;
+both live analysis and history use it. Source hashes refresh stale copies,
+including removed scripts, while fresh copies retain their files and dependency
+configuration. Changes to the pubspec or lockfile require `dart pub get` again.
+The directory is dedicated to the helper; refreshes replace its `bin/` tree.
+Copied files are writable even when bundled sources are read-only. With the
+override unset, the helper stays beside the installed Python sources as before.
 
 ```sh
 naming-check --repo /path/to/project --base main --json

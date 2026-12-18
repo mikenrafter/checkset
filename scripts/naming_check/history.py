@@ -129,6 +129,7 @@ class HistoryIndex:
 def parse_historical(blobs):
     """Reconstruct lexical declaration identities with Python AST/Dart analyzer AST."""
     from .adapters import python_declarations
+    from .dart_helper import dart_package
     import shutil
     parsed={}; dart={}
     for key,source in blobs.items():
@@ -139,7 +140,7 @@ def parse_historical(blobs):
     if dart:
         executable=os.environ.get('NAMING_DART') or shutil.which('dart')
         if not executable:raise ValueError('Dart history parser missing; set NAMING_DART')
-        package=Path(__file__).parent/'dart'
+        package=dart_package()
         with tempfile.NamedTemporaryFile(mode='w',suffix='.json') as manifest:
             json.dump(dart,manifest);manifest.flush()
             result=subprocess.run([executable,'--packages='+str(package/'.dart_tool/package_config.json'),str(package/'bin/history.dart'),manifest.name],capture_output=True,text=True,timeout=600)

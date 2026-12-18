@@ -1,6 +1,7 @@
 """Writable helper provisioning without a Dart SDK."""
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -66,6 +67,28 @@ class DartHelper(unittest.TestCase):
         self.assertFalse(obsolete.exists())
         self.assertEqual(run.call_args.args[0][:3], [
             'fake-dart', '--packages=' + str(config), str(self.package / 'bin/history.dart')])
+
+
+    def test_dependency_update_requires_pub_get_and_copies_writable_sources(self):
+        # why: package configuration from the old pubspec cannot resolve upgraded dependencies.
+        # catches: hashing only bin sources or retaining config after a dependency update.
+        bundled = self.root / 'bundled'
+        original = Path(__file__).resolve().parents[1] / 'naming_check/dart'
+        shutil.copytree(original, bundled)
+        with patch('naming_check.dart_helper.BUNDLED_PACKAGE', bundled):
+            config = self.prepare()
+            (bundled / 'pubspec.yaml').write_text('name: upgraded_helper\n')
+            (bundled / 'bin/analyze.dart').write_text('upgraded analyzer')
+            for source in bundled.rglob('*'):
+                if source.is_file():
+                    source.chmod(0o444)
+            with self.assertRaisesRegex(RuntimeError, 'dart pub get'):
+                analyze(self.root, ['example.dart'], 'dart')
+            self.assertEqual((self.package / 'pubspec.yaml').read_text(), 'name: upgraded_helper\n')
+            script = self.package / 'bin/analyze.dart'
+            self.assertEqual(script.read_text(), 'upgraded analyzer')
+            self.assertNotEqual(script.stat().st_mode & 0o200, 0)
+            self.assertFalse(config.exists())
 
 
 if __name__ == '__main__':
