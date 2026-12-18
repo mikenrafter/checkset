@@ -206,3 +206,12 @@ class Diff(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Breakdown(unittest.TestCase):
+    def test_credits_are_separate_and_source_floor_preserves_other(self):
+        # why: raw comments and blanks differ from their credits; excess credits cannot consume data.
+        # catches: displaying raw counts as credits or flooring after adding other lines.
+        self.assertEqual(cl.Count(code=4, comments=7, body_blanks=8, docs=130, other=9).breakdown(),
+                         {"comments": 3, "body_blanks": 2, "docs": 100})
+        self.assertEqual(cl.Count(code=4, comments=7, body_blanks=8, docs=130, other=9).credited_core(), 9)

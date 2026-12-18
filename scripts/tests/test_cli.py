@@ -40,7 +40,7 @@ class Cli(unittest.TestCase):
         counts = {"code": 2, "comments": 2, "body_blanks": 0, "tests": 0, "docs": 0, "other": 0}
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
-                         {"paths": {"a.py": counts}, "total": {**counts, "credited": 1}})
+                         {"paths": {"a.py": counts}, "total": {**counts, "credits": {"comments": 1, "body_blanks": 0, "docs": 0}, "credited": 1}})
         alias = self.run_cli("core_lines", "--base", "base")
         self.assertEqual((alias.returncode, alias.stdout, alias.stderr),
                          (result.returncode, result.stdout, result.stderr))
@@ -84,7 +84,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["total"],
                          {"code": 2, "comments": 0, "body_blanks": 0, "tests": 0,
-                          "docs": 0, "other": 0, "credited": 2})
+                          "docs": 0, "other": 0, "credits": {"comments": 0, "body_blanks": 0, "docs": 0}, "credited": 2})
 
     def test_comment_density_uses_merge_base_for_a_divergent_base(self):
         # why: changes unique to the base must not touch an old uncommented method.
@@ -134,7 +134,7 @@ class Cli(unittest.TestCase):
         counts = {"code": 10, "comments": 0, "body_blanks": 0, "tests": 0, "docs": 0, "other": 0}
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual(json.loads(result.stdout),
-                         {"paths": {"new.py": counts}, "total": {**counts, "credited": 10}})
+                         {"paths": {"new.py": counts}, "total": {**counts, "credits": {"comments": 0, "body_blanks": 0, "docs": 0}, "credited": 10}})
 
     def test_deleted_source_earns_no_core_line_credit(self):
         # why: deleting a source file must not subtract from additions in another file.
@@ -149,7 +149,7 @@ class Cli(unittest.TestCase):
         counts = {"code": 2, "comments": 0, "body_blanks": 0, "tests": 0, "docs": 0, "other": 0}
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         self.assertEqual(json.loads(result.stdout),
-                         {"paths": {"kept.py": counts}, "total": {**counts, "credited": 2}})
+                         {"paths": {"kept.py": counts}, "total": {**counts, "credits": {"comments": 0, "body_blanks": 0, "docs": 0}, "credited": 2}})
 
     def test_count_json_and_pr_size_agree_on_docs_and_data(self):
         # why: provisional JSON omitted the documentation credit and non-source additions.
@@ -165,9 +165,33 @@ class Cli(unittest.TestCase):
         self.assertEqual((counted.returncode, counted.stderr), (0, ""))
         self.assertEqual(json.loads(counted.stdout)["total"],
                          {"code": 130, "comments": 4, "body_blanks": 0, "tests": 40,
-                          "docs": 120, "other": 7, "credited": 35})
+                          "docs": 120, "other": 7, "credits": {"comments": 2, "body_blanks": 0, "docs": 100}, "credited": 35})
         self.assertEqual((sized.returncode, sized.stdout, sized.stderr),
-                         (0, "core 35/2000 (code 130, comments 4, in-body blanks 0, docs 120, other 7), tests 40/3500\nverdict: ok\n", ""))
+                         (0, "core 35/2000 = code 130 - comments 2 - in-body blanks 0 - docs 100 (source floored at 0) + other 7, tests 40/3500\nverdict: ok\n", ""))
+
+    def test_exact_range_uses_both_revisions_without_merge_base(self):
+        # why: a review fix measures two supplied SHAs, even on divergent branches with HEAD elsewhere.
+        # catches: merging the base or ignoring --head counts the wrong interval.
+        path = self.repo / "a.py"
+        path.write_text("x = 1\n" * 5)
+        self.commit()
+        self.git("tag", "common")
+        self.git("checkout", "-qb", "side")
+        path.write_text("x = 1\n" * 2)
+        self.commit()
+        self.git("checkout", "-q", "main")
+        path.write_text("x = 1\n" * 9 + "# why\n" * 4)
+        (self.repo / "README.md").write_text("doc\n" * 2)
+        (self.repo / "config.json").write_text("row\n" * 3)
+        self.commit()
+        self.git("checkout", "-q", "common")
+        exact = self.run_cli("core-lines", "--base", "side", "--head", "main", "--json")
+        self.assertEqual((exact.returncode, exact.stderr), (0, ""))
+        # Exact range adds seven code, four comments, two docs and three other: 7 - 2 - 2 + 3 = 6.
+        self.assertEqual(json.loads(exact.stdout)["total"],
+                         {"code": 7, "comments": 4, "body_blanks": 0, "tests": 0,
+                          "docs": 2, "other": 3,
+                          "credits": {"comments": 2, "body_blanks": 0, "docs": 2}, "credited": 6})
 
     def test_unknown_check_is_an_invocation_error(self):
         # why: misspelling a check must never look like a clean scan.
