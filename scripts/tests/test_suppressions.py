@@ -161,6 +161,18 @@ class Suppressions(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout), (1,
             'a.dart:3: suppression: no reason for type=lint\n'))
 
+    def test_nested_block_comments_are_not_code(self):
+        # why: Rust, Kotlin and Dart permit nested comments whose inner close does not end the outer comment.
+        # catches: ending a nested block early and treating its examples as real directives.
+        self.commit({'a.dart': '/* /* */\n// ignore: dead_code\n*/\n// ignore: unused_import\n',
+                     'a.kt': '/* /* */\n@Suppress("unused")\n*/\n@Suppress("UNCHECKED_CAST")\n',
+                     'a.rs': '/* /* */\n#[allow(dead_code)]\n*/\n#[allow(unused_imports)]\n'})
+        result = self.scan('--all')
+        self.assertEqual((result.returncode, result.stdout), (1,
+            'a.dart:4: suppression: no reason for unused_import\n'
+            'a.kt:4: suppression: no reason for UNCHECKED_CAST\n'
+            'a.rs:4: suppression: no reason for unused_imports\n'))
+
     def test_bad_baseline_and_bad_revision_are_tool_errors(self):
         # why: malformed state must not turn into a clean result or overwrite the baseline.
         # catches: accepting bool, negative or non-integer baseline counts.

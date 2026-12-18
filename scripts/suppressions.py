@@ -89,8 +89,16 @@ def lexical_parts(text, lang):
             cursor = end
             continue
         if lang != 'hash' and text.startswith('/*', cursor):
-            end = text.find('*/', cursor + 2)
-            end = len(text) if end < 0 else end + 2
+            end, depth = cursor + 2, 1
+            while end < len(text) and depth:
+                if text.startswith('/*', end) and lang in ('dart', 'rust', 'kotlin'):
+                    depth += 1
+                    end += 2
+                elif text.startswith('*/', end):
+                    depth -= 1
+                    end += 2
+                else:
+                    end += 1
             comments.append((cursor, end, text[cursor + 2:end - 2]))
             blank(cursor, end)
             cursor = end
