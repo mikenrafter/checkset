@@ -51,7 +51,7 @@ class DocRefs(unittest.TestCase):
         # catches: looking only for a path's existence without checking the citation range.
         self.write("README.md", "`src/model.py` `docs/target.md`\n`src/missing.py`\n`src/model.py:3`\n`src/model.py:2-3`\n`src/model.py:0`\n`src/model.py:2-4`\n`src/model.py:3-2`\n`run()` `Model.run`\n`vanished()` `Model.lost`\n")
         self.commit()
-        result = self.scan("--all")
+        result = self.scan("--loose", "--all")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
             "README.md:2: doc-ref: path: src/missing.py is not a tracked file\n"
             "README.md:5: doc-ref: citation: src/model.py:0 is outside 1-3\n"
@@ -66,7 +66,7 @@ class DocRefs(unittest.TestCase):
         self.write(".gitignore", "ignored/\n")
         self.write("README.md", "[web](https://example.invalid/a) `https://example.invalid/a`\n`src/*.py` `<repo>/src/a.py` `src/.../a.py`\n`build/out.py` `ignored/lost.py` `node_modules/a.js`\n```python\n`fenced/missing.py`\n```\n~~~~\n[missing](fenced.md)\n~~~\n~~~~\n`real/missing.py`\n")
         self.commit()
-        result = self.scan("--all")
+        result = self.scan("--loose", "--all")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
             "README.md:11: doc-ref: path: real/missing.py is not a tracked file\n", ""))
 
@@ -80,7 +80,7 @@ class DocRefs(unittest.TestCase):
         self.git("rm", "docs/target.md")
         self.write("README.md", (self.repo / "README.md").read_text() + "`new/missing.py`\n")
         self.commit()
-        result = self.scan("--base", "before")
+        result = self.scan("--loose", "--base", "before")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
             "README.md:2: doc-ref: path: src/model.py is not a tracked file\n"
             "README.md:3: doc-ref: link: docs/target.md is not a tracked file\n"
@@ -98,7 +98,7 @@ class DocRefs(unittest.TestCase):
         self.write("README.md", "`old/missing.py`\n`src/model.py`\n")
         self.commit()
         self.write("README.md", "`dirty/missing.py`\n")
-        result = self.scan("--base", "side")
+        result = self.scan("--loose", "--base", "side")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
 
     def test_source_search_does_not_accept_documentation_as_proof(self):
@@ -106,7 +106,7 @@ class DocRefs(unittest.TestCase):
         # catches: searching Markdown and finding the citation itself.
         self.write("README.md", "`gone()`\n")
         self.commit()
-        result = self.scan("--all")
+        result = self.scan("--loose", "--all")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
             "README.md:1: doc-ref: symbol: gone() was not found in tracked source\n", ""))
 
@@ -117,7 +117,7 @@ class DocRefs(unittest.TestCase):
         self.write("docs/read.md", "[spaces](two%20words.md#title)\n`src/model.py`\n`target.md`\n`untracked.py`\n")
         self.commit()
         self.write("untracked.py", "pass\n")
-        result = self.scan("--all")
+        result = self.scan("--loose", "--all")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
             "docs/read.md:4: doc-ref: path: untracked.py is not a tracked file\n", ""))
 
@@ -126,7 +126,7 @@ class DocRefs(unittest.TestCase):
         # catches: recognizing citations only inside backticks.
         self.write("README.md", "src/model.py:2-3\nsrc/model.py:4\nhttps://example.invalid/model.py:99\n")
         self.commit()
-        result = self.scan("--all")
+        result = self.scan("--loose", "--all")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
             "README.md:2: doc-ref: citation: src/model.py:4 is outside 1-3\n", ""))
 
@@ -145,7 +145,7 @@ class DocRefs(unittest.TestCase):
         # catches: interpreting any slash-bearing code span as a repository path.
         self.write("README.md", "`origin/main` `$XDG_STATE_HOME/state.json` `APP=/path/to/project`\n`../sibling/src/a.py` `/var/log/a.txt`\n`src/missing.py`\n")
         self.commit()
-        result = self.scan("--all")
+        result = self.scan("--loose", "--all")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
             "README.md:3: doc-ref: path: src/missing.py is not a tracked file\n", ""))
 
@@ -154,9 +154,33 @@ class DocRefs(unittest.TestCase):
         # catches: bare citation scanning accepts a path containing dots or a wildcard prefix.
         self.write("README.md", "src/foo...py:99 src/*foo/bar.py:99\nsrc/model.py:4\n")
         self.commit()
-        result = self.scan("--all")
+        result = self.scan("--loose", "--all")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
             "README.md:2: doc-ref: citation: src/model.py:4 is outside 1-3\n", ""))
+
+    def test_default_checks_only_links_and_anchors_in_both_scopes(self):
+        # why: prose literals are noisy, but broken links must still fail by default.
+        # catches: leaving paths, plain citations or symbols enabled without --loose.
+        self.write("README.md", "`src/missing.py` `src/model.py:99` src/model.py:99 `gone()` `Model.lost`\n[missing](lost.md)\n[anchor](docs/target.md#missing)\n")
+        self.commit()
+        for scope in (("--all",), ("--base", "base")):
+            with self.subTest(scope=scope):
+                result = self.scan(*scope)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
+                    "README.md:2: doc-ref: link: lost.md is not a tracked file\n"
+                    "README.md:3: doc-ref: anchor: docs/target.md#missing has no heading\n", ""))
+
+    def test_default_rechecks_unchanged_links_to_removed_files(self):
+        # why: narrowing reference kinds must retain checks on unchanged broken links.
+        # catches: restricting default scans to added lines only.
+        self.write("README.md", "[old](docs/target.md)\n`src/model.py`\n")
+        self.commit()
+        self.git("tag", "before")
+        self.git("rm", "docs/target.md", "src/model.py")
+        self.commit()
+        result = self.scan("--base", "before")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
+            "README.md:1: doc-ref: link: docs/target.md is not a tracked file\n", ""))
 
     def test_bad_base_and_nonrepo_are_tool_errors(self):
         # why: an invalid comparison must not be reported as a clean scan or a finding.
