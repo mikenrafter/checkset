@@ -64,7 +64,7 @@ class ReviewFixes(unittest.TestCase):
         self.divergent()
         result = self.run_check('pr-size', 'check', '--base', 'side')
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
-            'core 1/2000 (code 1, comments 1, in-body blanks 0, docs 0, other 0), tests 0/3500\n'
+            'core 1/2000 = code 1 - comments 0 - in-body blanks 0 - docs 0 (source floored at 0) + other 0, tests 0/3500\n'
             'ratio: test SLOC 0 is under 0.5 x credited core 1\nverdict: ratio\n', ''))
 
     def test_phase_selects_explicit_head_and_ancestor(self):
