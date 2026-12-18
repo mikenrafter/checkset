@@ -2,10 +2,14 @@
 import json
 from pathlib import Path
 import subprocess
+import sys
+from unittest.mock import patch
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+import suppressions
 
 
 class Suppressions(unittest.TestCase):
@@ -34,6 +38,32 @@ class Suppressions(unittest.TestCase):
     def scan(self, *args):
         return subprocess.run([str(ROOT / 'checkset'), 'suppressions', '--repo', str(self.repo),
                                *map(str, args)], text=True, capture_output=True)
+
+    def test_diff_reads_only_additions_and_baseline_paths(self):
+        # why: diff checks must not pay to decode unchanged or deletion-only files.
+        # catches: scanning every tracked source, or dropping unchanged baseline counts.
+        self.commit({'unchanged.py': '# noqa: E402\n',
+                     'baseline.py': '# noqa: F401\n',
+                     'z_deleted.py': 'first = 1\nsecond = 2\n'})
+        self.git('tag', 'before')
+        self.commit({'added.py': '# noqa: E501\n', 'z_deleted.py': 'first = 1\n'})
+        baseline = self.repo / 'baseline.json'
+        baseline.write_text('{"baseline.py": 1, "gone.py": 2}\n')
+        original = suppressions.source_text
+        reads = []
+
+        def read_source(repo, revision, path):
+            reads.append(path)
+            if path in {'unchanged.py', 'z_deleted.py'}:
+                raise AssertionError(f'unchanged source read: {path}')
+            return original(repo, revision, path)
+
+        with patch.object(suppressions, 'source_text', side_effect=read_source):
+            with patch('sys.stdout'):
+                status = suppressions.main(['--repo', str(self.repo), '--base', 'before',
+                                            '--baseline', str(baseline)])
+        self.assertEqual(status, 1)
+        self.assertEqual(reads, ['added.py', 'baseline.py'])
 
     def test_language_directives_and_inline_reasons(self):
         # why: recognize each requested directive without treating its rule list as a reason.
