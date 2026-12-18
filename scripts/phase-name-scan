@@ -1,0 +1,1869 @@
+#!/usr/bin/env -S python3 -I
+"""Scan a git range for build-process words, rollout state, spec ids and agent names.
+
+Scans:
+  - added and renamed file paths;
+  - added lines that are comments, test names or string literals inside test names;
+  - commit subjects and bodies in the range, for spec ids and agent names only; process
+  words and rollout state are allowed in commit text (owner, 2026-12-16).
+
+Ordinary code identifiers and UI strings are skipped.
+
+Output: one line per hit: `path:line: <word> (<list>) <text>`
+Exit codes: 0 clean, 1 hits found, 2 usage or git error.
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+from dataclasses import asdict, dataclass
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+SCRIPT_PATH = Path(__file__).resolve()
+SKILL_DIR = SCRIPT_PATH.parent
+MSTACK_ROOT = SCRIPT_PATH.parents[1]
+
+# ---------------------------------------------------------------------------
+# Explicit floors (kept small; supplemented dynamically from mstack sources)
+# ---------------------------------------------------------------------------
+
+FLOOR_PROCESS_STANDALONE: tuple[str, ...] = (
+    "build loop",
+    "build-loop",
+    "concern bar",
+    "dequirk",
+    "going cold",
+    "hardening",
+    "holdout",
+    "holdouts",
+    "nit cull",
+    "practice digest",
+    "practice questions",
+    "quirks ledger",
+    "retro",
+    "review ledger",
+    "review round",
+    "review rounds",
+    "review-ledger",
+    "spec gate",
+    "spec review gate",
+    "step back",
+    "step-back",
+)
+
+# Common English or domain words that only count as process hits in phase/process
+# framing, never bare (e.g. Colors.green, round(), "Pilot", "sleep phase").
+FLOOR_PROCESS_CONTEXTUAL: tuple[str, ...] = (
+    "checkpoint",
+    "cull",
+    "fix",
+    "green",
+    "phase",
+    "pilot",
+    "red",
+    "round",
+    "slice",
+    "white-box",
+    "whitebox",
+)
+
+FLOOR_MODEL_NAMES: tuple[str, ...] = (
+    "Claude",
+    "Codex",
+    "Fable",
+    "GPT",
+    "Gemini",
+    "Neon",
+    "Opus",
+    "Sol",
+    "Sonnet",
+)
+
+# Headings/terms in SKILL.md or phases.md that are ordinary section titles, not
+# process phase names to ban from project code.
+HEADING_STOPWORDS: frozenset[str] = frozenset({
+    "boldness",
+    "budget",
+    "codex-only mode",
+    "compaction",
+    "compaction is your call",
+    "concurrency",
+    "dialogue",
+    "dialogue before work advances",
+    "feature discussion",
+    "hand-off report",
+    "keepalive",
+    "keepalive and low-budget conduct",
+    "low-budget conduct",
+    "mockup",
+    "owner contact",
+    "owner contact and decisions",
+    "pace",
+    "prototype",
+    "roles",
+    "roles and budget",
+    "running sol",
+    "scope",
+    "scope and base",
+    "ship",
+    "spec",
+    "stack plan",
+    "structural",
+    "usage limits",
+    "usage limits and concurrency",
+})
+
+# Single English words that may be extracted from docs/lexicon.md or review-ledger
+# but are too common in ordinary project text to flag standalone without context.
+CONTEXTUAL_ONLY_WORDS: frozenset[str] = frozenset({
+    "argue",
+    "brief",
+    "checkpoint",
+    "context",
+    "cull",
+    "fix",
+    "green",
+    "grill",
+    "html",
+    "implementer",
+    "init",
+    "next",
+    "orchestrator",
+    "outcome",
+    "phase",
+    "pilot",
+    "plan",
+    "red",
+    "reviewer",
+    "round",
+    "slice",
+    "stash",
+    "status",
+    "structural",
+    "threat-model",
+    "white-box",
+    "whitebox",
+})
+
+REPO_LEXICON_CANDIDATES: tuple[str, ...] = (
+    "docs/lexicon.md",
+    "LEXICON.md",
+    "lexicon.md",
+)
+
+REPO_CONFIG_NAME = ".phase-name-scan"
+
+# Line-level allow marker: must include a non-empty reason after "allow".
+ALLOW_MARKER_RE = re.compile(r"phase-name-scan:\s*allow\s+(?P<reason>\S.*)$")
+
+# Git trailers mandated by mstack build-loop (references/phases.md) that are not
+# accidental phase leaks.
+SKIP_COMMIT_LINE_RE = re.compile(r"^Test-Phase:\s+\S", re.I)
+
+# File-extension classification for comment/test parsing.
+C_STYLE_EXTS: frozenset[str] = frozenset({
+    ".c", ".cc", ".cjs", ".cpp", ".cs", ".css", ".dart", ".go", ".gradle",
+    ".groovy", ".h", ".hpp", ".java", ".js", ".jsx", ".kt", ".kts", ".mjs",
+    ".proto", ".rs", ".scala", ".scss", ".swift", ".ts", ".tsx",
+})
+HASH_STYLE_EXTS: frozenset[str] = frozenset({
+    ".bash", ".cmake", ".nix", ".pl", ".py", ".r", ".rb", ".sh", ".toml",
+    ".yaml", ".yml", ".zsh",
+})
+DASH_STYLE_EXTS: frozenset[str] = frozenset({".hs", ".lua", ".sql"})
+HTML_STYLE_EXTS: frozenset[str] = frozenset({".htm", ".html", ".xml"})
+
+GENERATED_SUFFIXES: tuple[str, ...] = (
+    ".g.dart", ".freezed.dart", ".gr.dart", ".mocks.dart", ".pb.dart",
+    ".pb.go", "_pb2.py", ".generated.dart", ".generated.ts", ".min.js",
+)
+
+# Rollout-state rules: text saying how far a change has got rather than what the code does.
+ROLLOUT_RULE_NAMES: tuple[str, ...] = (
+    "trial",
+    "experiment",
+    "screen-only",
+    "adapted-from",
+    "commit-sha",
+    "owner-date",
+    "upstream",
+    "for-now",
+    "not-yet",
+    "until-lands",
+    "used-to",
+)
+
+# Platform, language, and technical qualifiers that legitimately precede "only" in comments.
+NON_SCREEN_ONLY_WORDS: frozenset[str] = frozenset({
+    "additive", "advisory", "android", "association", "auto", "background",
+    "band", "cached", "completed", "context", "coordinates", "corroboration",
+    "credentials", "dart", "debug", "diagnostic", "direction", "display",
+    "english", "foreground", "geometry", "gradual", "here", "info", "ios",
+    "kotlin", "linux", "local", "logging", "macos", "manual", "memory",
+    "metadata", "natural", "once", "persist", "phone", "private", "public",
+    "python", "ranking", "raw", "read", "reads", "release", "rust", "static",
+    "swift", "test", "tests", "text", "then", "watch", "web", "windows",
+    "write", "writes",
+})
+
+# Passive-voice auxiliaries and adverbs before "used to" ("is used to encrypt", "already used to bound").
+PASSIVE_USED_TO_RE = re.compile(
+    r"\b(?:is|are|was|were|be|been|being|get|gets|got|also|only|solely|merely|"
+    r"just|never|not|still|now|here|always|already|commonly|widely|typically|"
+    r"usually|directly|internally|then|later|mostly|often|sometimes)\s+$",
+    re.I,
+)
+
+
+@dataclass(frozen=True)
+class WordLists:
+    process_standalone: tuple[str, ...]
+    process_contextual: tuple[str, ...]
+    review_ledger_verbs: tuple[str, ...]
+    model_names: tuple[str, ...]
+    spec_ids: tuple[str, ...]
+    rollout_rules: tuple[str, ...]
+    sources: dict[str, list[str]]
+
+
+@dataclass(frozen=True)
+class Hit:
+    path: str
+    line: int
+    word: str
+    list: str
+    text: str
+    kind: str
+
+    def format_line(self) -> str:
+        return f"{self.path}:{self.line}: {self.word} ({self.list}) {self.text}"
+
+
+# ---------------------------------------------------------------------------
+# Word-list derivation from mstack sources
+# ---------------------------------------------------------------------------
+
+def _normalize_term(raw: str) -> str:
+    term = re.sub(r"\([^)]*\)", "", raw).strip(" .,:;`'\"*")
+    return " ".join(term.lower().split())
+
+
+def _extract_build_loop_terms(skill_dir: Path) -> list[str]:
+    found: set[str] = set()
+    for rel in ("SKILL.md", "references/phases.md"):
+        path = skill_dir / rel
+        if not path.is_file():
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        # Numbered phase/step headings: "## 4. Red (one run)", "## 3-5. Scope, red, spec gate, green"
+        for m in re.finditer(r"^##\s+[0-9][0-9a-z–-]*\.\s+(.+)$", text, re.M):
+            heading = re.sub(r"\([^)]*\)", "", m.group(1))
+            if _normalize_term(heading) in HEADING_STOPWORDS:
+                continue
+            for part in re.split(r"[,/]|\band\b", heading):
+                term = _normalize_term(part)
+                if term and term not in HEADING_STOPWORDS and len(term) >= 3:
+                    found.add(term)
+        # Stage chains: "Stages: pilot -> structural -> hardening." (first sentence only)
+        for m in re.finditer(r"^Stages:\s*([^.\n]+)", text, re.M):
+            for part in re.split(r"[→,]|->", m.group(1)):
+                term = _normalize_term(part)
+                if term and term not in HEADING_STOPWORDS:
+                    found.add(term)
+        # Script names listed in SKILL.md: "Scripts in `scripts/`: `review-ledger` ..."
+        for m in re.finditer(r"^Scripts in `scripts/`:\s*(.+?)(?:\n\n|\Z)", text, re.M | re.S):
+            for name in re.findall(r"`([a-z][a-z0-9-]+)`", m.group(1)):
+                if name != "phase-name-scan":
+                    found.add(name)
+    return sorted(found)
+
+
+def _extract_mstack_lexicon_terms(mstack_root: Path) -> tuple[list[str], list[str]]:
+    """Return (process_terms, model_names) parsed from mstack docs/lexicon.md."""
+    lex_path = mstack_root / "docs" / "lexicon.md"
+    if not lex_path.is_file():
+        return [], []
+    text = lex_path.read_text(encoding="utf-8", errors="replace")
+    process_terms: set[str] = set()
+    model_names: set[str] = set()
+    section = ""
+    for line in text.splitlines():
+        sec = re.match(r"^##\s+(.+?)\s*$", line)
+        if sec:
+            section = sec.group(1).strip().lower()
+            continue
+        if section not in ("rituals", "build loop"):
+            continue
+        m = re.match(r"^\*\*([^*\n]+?)\*\*", line.strip())
+        if not m:
+            continue
+        raw = re.sub(r"\([^)]*\)", "", m.group(1)).strip(" .,:;")
+        # Detect the model-names entry ("Opus, Sonnet, Fable, Sol, Neon").
+        if re.search(r"\bAgents by model\b", line, re.I):
+            for part in raw.split(","):
+                name = part.strip()
+                if name:
+                    model_names.add(name)
+            continue
+        for part in re.split(r",|\band\b", raw):
+            term = _normalize_term(part)
+            if term:
+                process_terms.add(term)
+    return sorted(process_terms), sorted(model_names)
+
+
+def _extract_review_ledger_verbs(skill_dir: Path) -> list[str]:
+    """Parse sub.add_parser(...) verbs from scripts/review-ledger using ast."""
+    ledger_path = skill_dir / "scripts" / "review-ledger"
+    if not ledger_path.is_file():
+        return []
+    try:
+        tree = ast.parse(ledger_path.read_text(encoding="utf-8", errors="replace"))
+    except SyntaxError:
+        return []
+
+    verbs: set[str] = set()
+    for node in ast.walk(tree):
+        # Direct sub.add_parser("verb")
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "add_parser"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+        ):
+            verbs.add(node.args[0].value.strip().lower())
+        # Loop: for name in ("checkpoint", "next", ...): sub.add_parser(name)
+        if isinstance(node, ast.For) and isinstance(node.iter, (ast.Tuple, ast.List)):
+            has_add_parser = any(
+                isinstance(child, ast.Call)
+                and isinstance(child.func, ast.Attribute)
+                and child.func.attr == "add_parser"
+                for child in ast.walk(node)
+            )
+            if has_add_parser:
+                for elt in node.iter.elts:
+                    if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                        verbs.add(elt.value.strip().lower())
+    return sorted(verbs)
+
+
+def extract_spec_file_ids(spec_paths: list[Path]) -> list[str]:
+    """Extract spec or ledger ids defined in markdown specs or JSON/JSONL ledgers."""
+    ids: set[str] = set()
+    # Pattern for structured spec ids like S1, A4, M-012, 8F, 8V, REQ-12, R1-1, W47-T, b103
+    id_re = re.compile(r"^[A-Za-z][A-Za-z0-9._-]*\d[A-Za-z0-9._-]*$|^\d+[A-Z][A-Za-z0-9._-]*$")
+
+    def maybe_add(token: str) -> None:
+        tok = token.strip(" `*_.,:;()[]{}")
+        if not tok or len(tok) < 2 or len(tok) > 32:
+            return
+        if not id_re.match(tok):
+            return
+        # Skip plain versions/dates like v1.0, 2026-12-16, 100ms, 125ms, 30s
+        if re.match(r"^(?:v\d|20\d\d-|\d+(?:ms|s|px|hz|kb|mb|gb|kg|cm|mm|x|d|h|m)$)", tok, re.I):
+            return
+        # Skip pure hex SHAs (7+ lowercase hex chars)
+        if re.match(r"^[0-9a-f]{7,}$", tok):
+            return
+        ids.add(tok)
+
+    def walk_json(obj: object) -> None:
+        if isinstance(obj, dict):
+            for k, v in obj.items():
+                if k in ("id", "finding_id", "spec_id", "slice", "slice_id", "claim", "mutant", "mutant_id"):
+                    if isinstance(v, str):
+                        maybe_add(v)
+                elif k in ("ids", "claims", "spec_ids") and isinstance(v, list):
+                    for item in v:
+                        if isinstance(item, str):
+                            maybe_add(item)
+                else:
+                    walk_json(v)
+        elif isinstance(obj, list):
+            for item in obj:
+                walk_json(item)
+
+    for path in spec_paths:
+        text = path.read_text(encoding="utf-8", errors="replace")
+        stripped = text.lstrip()
+        if path.suffix.lower() in (".json", ".jsonl") or stripped.startswith("{"):
+            parsed = False
+            try:
+                walk_json(json.loads(text))
+                parsed = True
+            except json.JSONDecodeError:
+                pass
+            if not parsed:
+                for line in text.splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        walk_json(json.loads(line))
+                        parsed = True
+                    except json.JSONDecodeError:
+                        continue
+            if parsed:
+                continue
+
+        # Markdown / plain-text spec: look for ids in headings, bullets, table first cells, CLAIM(...)
+        for line in text.splitlines():
+            # CLAIM(id)
+            for cm in re.finditer(r"\bCLAIM\(\s*([A-Za-z0-9._-]+)\s*\)", line):
+                maybe_add(cm.group(1))
+            # Heading starting with an id: "## S1: ..." or "### 8F — ..."
+            hm = re.match(r"^#+\s+`?([A-Za-z0-9._-]+)`?(?:\s*[:—–-]\s*|\s+)", line)
+            if hm:
+                maybe_add(hm.group(1))
+            # Bullet starting with bold/code id: "- **S1** — ..." or "- S1: ..."
+            bm = re.match(r"^\s*[-*]\s+(?:\*\*|`)?([A-Za-z0-9._-]+)(?:\*\*|`)?\s*[:—–-]", line)
+            if bm:
+                maybe_add(bm.group(1))
+            # Markdown table first column: "| S1 | ..." or "| `M-012` | ..."
+            tm = re.match(r"^\s*\|\s*(?:\*\*|`)?([A-Za-z0-9._-]+)(?:\*\*|`)?\s*\|", line)
+            if tm:
+                maybe_add(tm.group(1))
+            # Standalone Q-N / REQ-N style tokens defined with colon/dash
+            for qm in re.finditer(r"\b([A-Z]{1,4}-\d+(?:\.\d+)?)\b", line):
+                maybe_add(qm.group(1))
+
+    return sorted(ids)
+
+
+def build_word_lists(
+    skill_dir: Path = SKILL_DIR,
+    mstack_root: Path = MSTACK_ROOT,
+    spec_paths: list[Path] | None = None,
+) -> WordLists:
+    standalone: set[str] = set(FLOOR_PROCESS_STANDALONE)
+    contextual: set[str] = set(FLOOR_PROCESS_CONTEXTUAL)
+    model_names: set[str] = set(FLOOR_MODEL_NAMES)
+
+    bl_terms = _extract_build_loop_terms(skill_dir)
+    lex_process, lex_models = _extract_mstack_lexicon_terms(mstack_root)
+    ledger_verbs = _extract_review_ledger_verbs(skill_dir)
+    if skill_dir == SKILL_DIR and mstack_root == MSTACK_ROOT:
+        sources = json.loads((SCRIPT_PATH.parent / "phase_vocabulary.json").read_text())
+        bl_terms = sources["build_loop_docs"]
+        lex_process = sources["mstack_lexicon_process"]
+        lex_models = sources["mstack_lexicon_models"]
+        ledger_verbs = sources["review_ledger_verbs"]
+
+    for term in bl_terms + lex_process:
+        if term in CONTEXTUAL_ONLY_WORDS:
+            contextual.add(term)
+        else:
+            standalone.add(term)
+
+    for verb in ledger_verbs:
+        if verb in CONTEXTUAL_ONLY_WORDS:
+            contextual.add(verb)
+        elif "-" in verb or verb == "hardening":
+            standalone.add(verb)
+
+    model_names.update(lex_models)
+    spec_ids = extract_spec_file_ids(spec_paths or [])
+
+    return WordLists(
+        process_standalone=tuple(sorted(standalone)),
+        process_contextual=tuple(sorted(contextual)),
+        review_ledger_verbs=tuple(ledger_verbs),
+        model_names=tuple(sorted(model_names)),
+        spec_ids=tuple(spec_ids),
+        rollout_rules=ROLLOUT_RULE_NAMES,
+        sources={
+            "build_loop_docs": bl_terms,
+            "mstack_lexicon_process": lex_process,
+            "mstack_lexicon_models": lex_models,
+            "review_ledger_verbs": ledger_verbs,
+            "spec_file_ids": spec_ids,
+        },
+    )
+
+
+# ---------------------------------------------------------------------------
+# Repo overrides: project lexicon and .phase-name-scan
+# ---------------------------------------------------------------------------
+
+def _read_repo_file(repo: Path, head: str, rel_path: str) -> str | None:
+    """Read a repo file from working tree when scanning HEAD, else from git <head>."""
+    if head == "HEAD":
+        fs_path = repo / rel_path
+        if fs_path.is_file():
+            return fs_path.read_text(encoding="utf-8", errors="replace")
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "show", f"{head}:{rel_path}"],
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    if proc.returncode == 0:
+        return proc.stdout
+    fs_path = repo / rel_path
+    if fs_path.is_file():
+        return fs_path.read_text(encoding="utf-8", errors="replace")
+    return None
+
+
+def parse_repo_lexicon(text: str) -> set[str]:
+    """Extract defined terms from a project's lexicon markdown file."""
+    terms: set[str] = set()
+
+    def add_phrase(raw: str) -> None:
+        cleaned = re.sub(r"\([^)]*\)", "", raw).strip(" .,:;`'\"*")
+        if not cleaned:
+            return
+        full = " ".join(cleaned.lower().split())
+        if full:
+            terms.add(full)
+        # Split slash/comma alternatives like "Day / day label" or "Mark / moment"
+        for part in re.split(r"[/,]", cleaned):
+            p = " ".join(part.strip(" .,:;`'\"*").lower().split())
+            if p:
+                terms.add(p)
+
+    in_term_table = False
+    for line in text.splitlines():
+        s = line.strip()
+        if not s:
+            in_term_table = False
+            continue
+        # Bullet or paragraph bold definition: "- **Term** — ..." or "**Term.** ..."
+        m = re.match(r"^(?:[-*]\s+)?\*\*([^*\n]+?)\*\*", s)
+        if m:
+            add_phrase(m.group(1))
+            continue
+        # Bullet code definition: "- `term` — ..."
+        m = re.match(r"^[-*]\s+`([^`\n]+?)`\s*[:—–-]", s)
+        if m:
+            add_phrase(m.group(1))
+            continue
+        # Markdown table with first column "Term" / "Word" / "Name"
+        if s.startswith("|"):
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if cells and cells[0].lower() in ("term", "word", "name", "concept"):
+                in_term_table = True
+                continue
+            if in_term_table and cells and not re.match(r"^[-:\s]+$", cells[0]):
+                add_phrase(cells[0])
+        else:
+            in_term_table = False
+
+    return terms
+
+
+def parse_repo_config(text: str) -> set[str]:
+    """Parse .phase-name-scan: one word/phrase per line, # comments."""
+    words: set[str] = set()
+    for line in text.splitlines():
+        # Strip inline or full-line # comment
+        cleaned = line.split("#", 1)[0].strip()
+        if cleaned:
+            words.add(" ".join(cleaned.lower().split()))
+    return words
+
+
+def load_repo_allowed_words(repo: Path, head: str) -> set[str]:
+    allowed: set[str] = set()
+    for rel in REPO_LEXICON_CANDIDATES:
+        content = _read_repo_file(repo, head, rel)
+        if content is not None:
+            allowed.update(parse_repo_lexicon(content))
+    cfg = _read_repo_file(repo, head, REPO_CONFIG_NAME)
+    if cfg is not None:
+        allowed.update(parse_repo_config(cfg))
+    return allowed
+
+
+# ---------------------------------------------------------------------------
+# Git helpers
+# ---------------------------------------------------------------------------
+
+def _git(repo: Path, *args: str) -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        errors="replace",
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"git {' '.join(args)} failed: {proc.stderr.strip()}")
+    return proc.stdout
+
+
+def _rev_exists(repo: Path, rev: str) -> bool:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"],
+        capture_output=True,
+        text=True,
+    )
+    return proc.returncode == 0
+
+
+def default_base_ref(repo: Path) -> str:
+    # Check origin/HEAD first, then common default branch refs.
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD"],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode == 0 and proc.stdout.strip():
+        ref = proc.stdout.strip()
+        if _rev_exists(repo, ref):
+            return ref
+    for candidate in ("origin/main", "origin/master", "main", "master"):
+        if _rev_exists(repo, candidate):
+            return candidate
+    raise RuntimeError("could not determine default branch; pass --base <rev>")
+
+
+def resolve_range(repo: Path, base: str | None, head: str) -> tuple[str, str]:
+    if not _rev_exists(repo, head):
+        raise RuntimeError(f"unknown revision: {head}")
+    if base is None:
+        base_ref = default_base_ref(repo)
+    else:
+        base_ref = base
+        if not _rev_exists(repo, base_ref):
+            raise RuntimeError(f"unknown revision: {base_ref}")
+    merge_base = _git(repo, "merge-base", base_ref, head).strip()
+    head_sha = _git(repo, "rev-parse", head).strip()
+    return merge_base, head_sha
+
+
+def get_added_and_renamed_paths(repo: Path, merge_base: str, head: str) -> list[str]:
+    out = _git(repo, "diff", "--name-status", "--diff-filter=AR", "-M", merge_base, head)
+    paths: list[str] = []
+    for line in out.splitlines():
+        if not line:
+            continue
+        parts = line.split("\t")
+        if parts[0].startswith("A") and len(parts) >= 2:
+            paths.append(parts[1])
+        elif parts[0].startswith("R") and len(parts) >= 3:
+            paths.append(parts[2])
+    return paths
+
+
+def _path_is_potentially_scannable(path: str) -> bool:
+    lower = path.lower()
+    if any(lower.endswith(suf) for suf in GENERATED_SUFFIXES):
+        return False
+    name = Path(path).name
+    ext = Path(path).suffix.lower()
+    if ext in C_STYLE_EXTS or ext in HASH_STYLE_EXTS or ext in DASH_STYLE_EXTS or ext in HTML_STYLE_EXTS:
+        return True
+    if name in ("Makefile", "Dockerfile", "Justfile") or ext == "":
+        return True
+    return False
+
+
+def get_added_line_numbers(repo: Path, merge_base: str, head: str) -> dict[str, set[int]]:
+    """Return {path: {1-based added line numbers in head}} for scannable source files."""
+    names_out = _git(repo, "diff", "--name-only", "--no-renames", "--diff-filter=AMCR", merge_base, head)
+    scannable = [p for p in names_out.splitlines() if p and _path_is_potentially_scannable(p)]
+    if not scannable:
+        return {}
+    # Chunk pathspec arguments so very large diffs never exceed OS argv limits.
+    added: dict[str, set[int]] = {}
+    hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+    chunk_size = 200
+    for start_idx in range(0, len(scannable), chunk_size):
+        chunk = scannable[start_idx:start_idx + chunk_size]
+        out = _git(
+            repo, "diff", "-U0", "--no-color", "--no-renames", "--diff-filter=AMCR",
+            merge_base, head, "--", *chunk,
+        )
+        current_path: str | None = None
+        for line in out.splitlines():
+            if line.startswith("+++ "):
+                raw = line[4:]
+                if raw == "/dev/null":
+                    current_path = None
+                elif raw.startswith("b/"):
+                    current_path = raw[2:]
+                else:
+                    current_path = raw
+                continue
+            if current_path is None:
+                continue
+            m = hunk_re.match(line)
+            if m:
+                start = int(m.group(1))
+                count = int(m.group(2)) if m.group(2) is not None else 1
+                if count > 0:
+                    bucket = added.setdefault(current_path, set())
+                    bucket.update(range(start, start + count))
+    return added
+
+
+def get_file_contents_batch(repo: Path, head: str, paths: list[str]) -> dict[str, str]:
+    """Read multiple blobs at <head> in one `git cat-file --batch` call."""
+    if not paths:
+        return {}
+    stdin_data = "".join(f"{head}:{p}\n" for p in paths).encode("utf-8")
+    proc = subprocess.run(
+        ["git", "-C", str(repo), "cat-file", "--batch"],
+        input=stdin_data,
+        capture_output=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"git cat-file --batch failed: {proc.stderr.decode(errors='replace').strip()}")
+    data = proc.stdout
+    pos = 0
+    results: dict[str, str] = {}
+    for p in paths:
+        nl = data.find(b"\n", pos)
+        if nl == -1:
+            break
+        header = data[pos:nl].decode("utf-8", errors="replace")
+        pos = nl + 1
+        if header.endswith(" missing"):
+            continue
+        parts = header.split()
+        if len(parts) < 3:
+            continue
+        size = int(parts[2])
+        blob = data[pos:pos + size]
+        pos += size + 1  # trailing newline
+        if b"\x00" in blob[:4096]:
+            continue  # binary file
+        results[p] = blob.decode("utf-8", errors="replace")
+    return results
+
+
+def get_commits(repo: Path, merge_base: str, head: str) -> list[tuple[str, list[str]]]:
+    """Return [(short_sha, [subject, body_line_1, ...])] in merge_base..head."""
+    fmt = "%h%x1f%B%x1e"
+    out = _git(repo, "log", f"--format={fmt}", f"{merge_base}..{head}")
+    commits: list[tuple[str, list[str]]] = []
+    for entry in out.split("\x1e"):
+        entry = entry.strip("\n")
+        if not entry or "\x1f" not in entry:
+            continue
+        sha, message = entry.split("\x1f", 1)
+        lines = message.rstrip("\n").splitlines()
+        commits.append((sha.strip(), lines))
+    return commits
+
+
+# ---------------------------------------------------------------------------
+# Source-file extraction: ONLY comments and test names (+ test-name strings)
+# ---------------------------------------------------------------------------
+
+def _file_style(path: str, first_line: str) -> str | None:
+    lower = path.lower()
+    if any(lower.endswith(suf) for suf in GENERATED_SUFFIXES):
+        return None
+    name = Path(path).name
+    ext = Path(path).suffix.lower()
+    if ext in C_STYLE_EXTS:
+        return "c"
+    if ext in HASH_STYLE_EXTS or name in ("Makefile", "Dockerfile", "Justfile"):
+        return "hash"
+    if ext in DASH_STYLE_EXTS:
+        return "dash"
+    if ext in HTML_STYLE_EXTS:
+        return "html"
+    if first_line.startswith("#!") and any(
+        interp in first_line for interp in ("python", "bash", "sh", "zsh", "ruby", "perl")
+    ):
+        return "hash"
+    return None
+
+
+# Call-style test declarations whose first argument is a test description string.
+TEST_CALL_RE = re.compile(
+    r"\b(?:testWidgets|testGoldens|test|group|describe|it|context)"
+    r"(?:\.(?:only|skip|todo|concurrent|each))?\s*\("
+)
+PY_TEST_DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+(test_[A-Za-z0-9_]+)\s*\(")
+PY_TEST_CLASS_RE = re.compile(r"^\s*class\s+(Test[A-Za-z0-9_]+)\b")
+RUST_TEST_ATTR_RE = re.compile(r"^\s*#\[(?:[a-zA-Z0-9_]+::)*test\b")
+RUST_FN_RE = re.compile(r"^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+([A-Za-z0-9_]+)\s*[<(]")
+GO_TEST_FN_RE = re.compile(r"^\s*func\s+((?:Test|Benchmark|Fuzz)[A-Za-z0-9_]+)\s*\(")
+JVM_TEST_ATTR_RE = re.compile(r"^\s*@Test\b")
+JVM_FN_RE = re.compile(r"^\s*(?:public\s+|private\s+|internal\s+)?(?:suspend\s+)?(?:fun|void|func)\s+([`A-Za-z0-9_ ]+?)\s*\(")
+
+
+C_TOKEN_RE = re.compile(
+    r"//[^\n]*"
+    r"|/\*"
+    r"|'''|\"\"\""
+    r"|`(?:\\.|[^`\\])*`"
+    r"|`"
+    r"|r'(?:[^'\\]|\\.)*'|r\"(?:[^\"\\]|\\.)*\""
+    r"|'(?:\\.|[^'\\\n])*'"
+    r"|\"(?:\\.|[^\"\\\n])*\""
+)
+
+
+def _strip_c_strings_and_collect_comments(lines: list[str]) -> tuple[dict[int, list[str]], dict[int, list[tuple[int, int, str]]]]:
+    """Lex C-style source once (regex-accelerated) to collect:
+      - comments_by_line: {lineno: [comment_text, ...]}
+      - code_strings_by_line: {lineno: [(start_col, end_col, raw_literal_content), ...]}
+    """
+    comments: dict[int, list[str]] = {}
+    strings: dict[int, list[tuple[int, int, str]]] = {}
+
+    in_block_comment = False
+    in_multiline_str: str | None = None  # "'''" or '"""' or '`'
+
+    for lineno, line in enumerate(lines, 1):
+        pos = 0
+        n = len(line)
+        while pos < n:
+            if in_block_comment:
+                end = line.find("*/", pos)
+                if end == -1:
+                    comments.setdefault(lineno, []).append(line[pos:])
+                    break
+                comments.setdefault(lineno, []).append(line[pos:end])
+                in_block_comment = False
+                pos = end + 2
+                continue
+
+            if in_multiline_str is not None:
+                delim = in_multiline_str
+                end = line.find(delim, pos)
+                if end == -1:
+                    strings.setdefault(lineno, []).append((pos, n, line[pos:]))
+                    break
+                strings.setdefault(lineno, []).append((pos, end + len(delim), line[pos:end]))
+                in_multiline_str = None
+                pos = end + len(delim)
+                continue
+
+            m = C_TOKEN_RE.search(line, pos)
+            if m is None:
+                break
+            tok = m.group(0)
+            s, e = m.start(), m.end()
+            if tok.startswith("//"):
+                comments.setdefault(lineno, []).append(tok[2:])
+                break
+            if tok == "/*":
+                end = line.find("*/", e)
+                if end == -1:
+                    comments.setdefault(lineno, []).append(line[e:])
+                    in_block_comment = True
+                    break
+                comments.setdefault(lineno, []).append(line[e:end])
+                pos = end + 2
+                continue
+            if tok in ("'''", '"""'):
+                end = line.find(tok, e)
+                if end == -1:
+                    strings.setdefault(lineno, []).append((s, n, line[e:]))
+                    in_multiline_str = tok
+                    break
+                strings.setdefault(lineno, []).append((s, end + 3, line[e:end]))
+                pos = end + 3
+                continue
+            if tok == "`":
+                strings.setdefault(lineno, []).append((s, n, line[e:]))
+                in_multiline_str = "`"
+                break
+            if tok.startswith("`"):
+                strings.setdefault(lineno, []).append((s, e, tok[1:-1]))
+                pos = e
+                continue
+            if tok.startswith(("r'", 'r"')):
+                strings.setdefault(lineno, []).append((s + 1, e, tok[2:-1]))
+                pos = e
+                continue
+            # Single or double quoted string
+            strings.setdefault(lineno, []).append((s, e, tok[1:-1]))
+            pos = e
+
+    return comments, strings
+
+
+def _extract_hash_comments(lines: list[str]) -> dict[int, list[str]]:
+    """Extract # comments while ignoring # inside Python/shell string literals."""
+    comments: dict[int, list[str]] = {}
+    in_triple: str | None = None
+    for lineno, line in enumerate(lines, 1):
+        i = 0
+        n = len(line)
+        while i < n:
+            if in_triple is not None:
+                end = line.find(in_triple, i)
+                if end == -1:
+                    break
+                in_triple = None
+                i = end + 3
+                continue
+            if line[i:i + 3] in ("'''", '"""'):
+                delim = line[i:i + 3]
+                end = line.find(delim, i + 3)
+                if end == -1:
+                    in_triple = delim
+                    break
+                i = end + 3
+                continue
+            ch = line[i]
+            if ch == "#":
+                # Skip shebang on line 1
+                if lineno == 1 and i == 0 and line.startswith("#!"):
+                    break
+                comments.setdefault(lineno, []).append(line[i + 1:])
+                break
+            if ch in ("'", '"'):
+                j = i + 1
+                while j < n:
+                    if line[j] == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if line[j] == ch:
+                        break
+                    j += 1
+                i = min(j + 1, n)
+                continue
+            i += 1
+    return comments
+
+
+def _extract_dash_comments(lines: list[str]) -> dict[int, list[str]]:
+    comments: dict[int, list[str]] = {}
+    in_block = False
+    for lineno, line in enumerate(lines, 1):
+        i = 0
+        n = len(line)
+        while i < n:
+            if in_block:
+                end = line.find("*/", i)
+                if end == -1:
+                    comments.setdefault(lineno, []).append(line[i:])
+                    break
+                comments.setdefault(lineno, []).append(line[i:end])
+                in_block = False
+                i = end + 2
+                continue
+            if line[i:i + 2] == "--":
+                comments.setdefault(lineno, []).append(line[i + 2:])
+                break
+            if line[i:i + 2] == "/*":
+                end = line.find("*/", i + 2)
+                if end == -1:
+                    comments.setdefault(lineno, []).append(line[i + 2:])
+                    in_block = True
+                    break
+                comments.setdefault(lineno, []).append(line[i + 2:end])
+                i = end + 2
+                continue
+            if line[i] in ("'", '"'):
+                q = line[i]
+                j = i + 1
+                while j < n:
+                    if line[j] == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if line[j] == q:
+                        break
+                    j += 1
+                i = min(j + 1, n)
+                continue
+            i += 1
+    return comments
+
+
+def _extract_html_comments(lines: list[str]) -> dict[int, list[str]]:
+    comments: dict[int, list[str]] = {}
+    in_block = False
+    for lineno, line in enumerate(lines, 1):
+        i = 0
+        n = len(line)
+        while i < n:
+            if in_block:
+                end = line.find("-->", i)
+                if end == -1:
+                    comments.setdefault(lineno, []).append(line[i:])
+                    break
+                comments.setdefault(lineno, []).append(line[i:end])
+                in_block = False
+                i = end + 3
+                continue
+            start = line.find("<!--", i)
+            if start == -1:
+                break
+            end = line.find("-->", start + 4)
+            if end == -1:
+                comments.setdefault(lineno, []).append(line[start + 4:])
+                in_block = True
+                break
+            comments.setdefault(lineno, []).append(line[start + 4:end])
+            i = end + 3
+    return comments
+
+
+def _mask_line_to_code(line: str, str_spans: list[tuple[int, int, str]]) -> str:
+    """Replace string literal interiors and // comments with spaces so regex finds real calls."""
+    chars = list(line)
+    for start, end, _ in str_spans:
+        for idx in range(start, min(end, len(chars))):
+            chars[idx] = " "
+    out = "".join(chars)
+    idx = out.find("//")
+    if idx != -1:
+        out = out[:idx]
+    return out
+
+
+def _extract_c_test_names(
+    lines: list[str],
+    strings_by_line: dict[int, list[tuple[int, int, str]]],
+) -> dict[int, list[str]]:
+    """Extract test names (first string arg of test/group/it/describe + Rust/Go/JVM fn names)."""
+    test_names: dict[int, list[str]] = {}
+    pending_rust_test = False
+    pending_jvm_test = False
+
+    n_lines = len(lines)
+    for idx, line in enumerate(lines):
+        lineno = idx + 1
+        code = _mask_line_to_code(line, strings_by_line.get(lineno, []))
+
+        # Rust #[test] -> next fn
+        if RUST_TEST_ATTR_RE.match(line):
+            pending_rust_test = True
+            continue
+        if pending_rust_test:
+            m = RUST_FN_RE.match(line)
+            if m:
+                test_names.setdefault(lineno, []).append(m.group(1).replace("_", " "))
+                pending_rust_test = False
+                continue
+            if line.strip() and not line.lstrip().startswith(("#[", "//", "/*")):
+                pending_rust_test = False
+
+        # JVM/Swift @Test -> next fun/void/func
+        if JVM_TEST_ATTR_RE.match(line):
+            pending_jvm_test = True
+            continue
+        if pending_jvm_test:
+            m = JVM_FN_RE.match(line)
+            if m:
+                test_names.setdefault(lineno, []).append(m.group(1).strip("` ").replace("_", " "))
+                pending_jvm_test = False
+                continue
+            if line.strip() and not line.lstrip().startswith(("@", "//", "/*")):
+                pending_jvm_test = False
+
+        # Go func TestFoo(...)
+        gm = GO_TEST_FN_RE.match(line)
+        if gm:
+            test_names.setdefault(lineno, []).append(gm.group(1).replace("_", " "))
+
+        # Call-style test('...', ...), testWidgets('...', ...), group('...', ...), it/describe
+        for m in TEST_CALL_RE.finditer(code):
+            # Walk forward from the '(' until the first top-level ',' or ')', collecting string literals.
+            cur_line_idx = idx
+            cur_col = m.end()
+            depth = 0
+            found_any = False
+            # Bound scan to at most 8 lines for a test name argument.
+            while cur_line_idx < min(n_lines, idx + 8):
+                cur_lineno = cur_line_idx + 1
+                cur_str_spans = strings_by_line.get(cur_lineno, [])
+                cur_raw = lines[cur_line_idx]
+                span_by_start = {s: (e, content) for s, e, content in cur_str_spans}
+                c = cur_col
+                stop = False
+                while c < len(cur_raw):
+                    if c in span_by_start:
+                        end_c, content = span_by_start[c]
+                        if depth == 0 and content.strip():
+                            test_names.setdefault(cur_lineno, []).append(content)
+                            found_any = True
+                        c = end_c
+                        continue
+                    ch = cur_raw[c]
+                    if ch == "/" and c + 1 < len(cur_raw) and cur_raw[c + 1] == "/":
+                        break
+                    if ch in "([{":
+                        depth += 1
+                    elif ch in ")]}":
+                        if depth == 0:
+                            stop = True
+                            break
+                        depth -= 1
+                    elif ch == "," and depth == 0:
+                        stop = True
+                        break
+                    c += 1
+                if stop:
+                    break
+                cur_line_idx += 1
+                cur_col = 0
+            if not found_any:
+                pass
+
+    return test_names
+
+
+def extract_scannable_file_segments(
+    path: str,
+    content: str,
+    added_lines: set[int],
+) -> tuple[list[tuple[int, str, str, str]], set[int]]:
+    """Extract scannable segments on added lines of a source file.
+
+    Returns:
+      - segments: [(lineno, kind, segment_text, display_line)]
+        where kind is "comment" or "test_name"
+      - allowed_lines: set of line numbers covered by an in-file
+        `phase-name-scan: allow <reason>` marker (the marker line and the next line).
+    """
+    lines = content.splitlines()
+    if not lines:
+        return [], set()
+
+    style = _file_style(path, lines[0])
+    if style is None:
+        return [], set()
+
+    comments: dict[int, list[str]]
+    test_names: dict[int, list[str]] = {}
+
+    if style == "c":
+        comments, strings = _strip_c_strings_and_collect_comments(lines)
+        test_names = _extract_c_test_names(lines, strings)
+    elif style == "hash":
+        comments = _extract_hash_comments(lines)
+        if Path(path).suffix.lower() == ".py" or "python" in lines[0]:
+            for lineno, line in enumerate(lines, 1):
+                m = PY_TEST_DEF_RE.match(line) or PY_TEST_CLASS_RE.match(line)
+                if m:
+                    test_names.setdefault(lineno, []).append(m.group(1).replace("_", " "))
+    elif style == "dash":
+        comments = _extract_dash_comments(lines)
+    else:
+        comments = _extract_html_comments(lines)
+
+    # Identify lines covered by `phase-name-scan: allow <reason>` inside comments.
+    allowed_lines: set[int] = set()
+    for lineno, c_list in comments.items():
+        for c_text in c_list:
+            if ALLOW_MARKER_RE.search(c_text):
+                allowed_lines.add(lineno)
+                allowed_lines.add(lineno + 1)
+
+    segments: list[tuple[int, str, str, str]] = []
+    for lineno in sorted(added_lines):
+        if lineno < 1 or lineno > len(lines):
+            continue
+        display = lines[lineno - 1].strip()
+        for c_text in comments.get(lineno, ()):
+            # Strip the allow marker directive itself so it doesn't self-trigger.
+            cleaned = ALLOW_MARKER_RE.sub("", c_text).strip()
+            if cleaned:
+                segments.append((lineno, "comment", cleaned, display))
+        for t_text in test_names.get(lineno, ()):
+            if t_text.strip():
+                segments.append((lineno, "test_name", t_text, display))
+
+    return segments, allowed_lines
+
+
+# ---------------------------------------------------------------------------
+# Pattern compilation and matching engine
+# ---------------------------------------------------------------------------
+
+class Scanner:
+    def __init__(
+        self,
+        word_lists: WordLists,
+        repo_allowed: set[str] | None = None,
+        allow_regexes: list[re.Pattern[str]] | None = None,
+    ) -> None:
+        self.word_lists = word_lists
+        self.repo_allowed: frozenset[str] = frozenset(w.lower() for w in (repo_allowed or set()))
+        self.allow_regexes: tuple[re.Pattern[str], ...] = tuple(allow_regexes or ())
+        self._compile_patterns()
+
+    def _compile_patterns(self) -> None:
+        # 1. Standalone process words/phrases combined into one compiled regex for speed.
+        # Sort longest first so multi-word phrases win over sub-words.
+        standalone_sorted = sorted(self.word_lists.process_standalone, key=len, reverse=True)
+        self._standalone_set: frozenset[str] = frozenset(w.lower() for w in standalone_sorted)
+        if standalone_sorted:
+            alt = "|".join(re.escape(w) for w in standalone_sorted)
+            self._standalone_re: re.Pattern[str] | None = re.compile(
+                rf"(?<![A-Za-z0-9_])(?:{alt})(?![A-Za-z0-9_])",
+                re.I,
+            )
+        else:
+            self._standalone_re = None
+
+        # 2. Contextual process patterns (only trigger in phase/process framing).
+        # Each tuple: (canonical_word_for_allow_check, compiled_regex)
+        # Group 1 (when present) is the clean reported word; else group 0.
+        verbs_alt = "|".join(re.escape(v) for v in self.word_lists.review_ledger_verbs)
+        self._contextual_res: list[tuple[str, re.Pattern[str]]] = [
+            # red / green as build-loop phases, never colors or identifiers
+            ("red", re.compile(
+                r"(\(red\)|\[red\])"
+                r"|:\s*(red)\s*[-—–:]"
+                r"|(\bred\s*(?:/|->|→)\s*green\b)"
+                r"|(\bred[\s-]+(?:phase|tests?|gate|run|pass|round|commit|slice|implementer|branch|step)\b)"
+                r"|(\b(?:phase|stage|pass|step)\s+red\b)",
+                re.I,
+            )),
+            ("green", re.compile(
+                r"(\(green\)|\[green\])"
+                r"|:\s*(green)\s*[-—–:]"
+                r"|(\bgreen[\s-]+(?:phase|tests?|gate|run|pass|round|commit|build|code|slice|implementer|branch|step)\b)"
+                r"|(\b(?:phase|stage|pass|step)\s+green\b)",
+                re.I,
+            )),
+            # fix as a build-loop phase (never conventional commit "fix:" or ordinary "review fixes")
+            ("fix", re.compile(
+                r"\b(?:fix\s+(?:round|phase|pass|loop|run)|review-fix)\b",
+                re.I,
+            )),
+            # pilot in process framing or commit scope (never product noun "Pilot")
+            ("pilot", re.compile(
+                r"\(pilot\)|\[pilot\]|\bpilot[\s/-]+(?:\d+|phase|stage|round|scope|branch|run|red|green|spec|review|tests?)\b"
+                r"|\b(?:phase|stage)\s+pilot\b",
+                re.I,
+            )),
+            # phase with a number or process phase name (never sleep/circadian/REM/two-phase)
+            ("phase", re.compile(
+                r"\bphase[\s_-]*\d+[A-Za-z]?\b"
+                r"|\b(?:red|green|fix|hardening|pilot|structural|review|build)[\s_-]+phase\b"
+                r"|\bphase[\s_-]+(?:red|green|fix|hardening|pilot|review)\b",
+                re.I,
+            )),
+            # slice in build-loop framing (numbered slices are in spec_shape_res)
+            ("slice", re.compile(
+                r"\bslice[\s_-]+(?:gate|loop|log|base|close|review)\b"
+                r"|\b(?:per|structural|build|red|green)[\s_-]+slice\b",
+                re.I,
+            )),
+            # round in review/fix framing (never .round(), roundToDouble, round-trip, Retry round, workout round 1)
+            ("round", re.compile(
+                r"\b(?:review|fix|structural|spec|hardening)[\s_-]+rounds?\b"
+                r"|\b(?:last|next)\s+round\s+(?:was|of)\s+(?:fixing|review)\b",
+                re.I,
+            )),
+            # checkpoint in build-loop framing (never analytics/WAL/fold checkpoint)
+            ("checkpoint", re.compile(
+                r"\b(?:review|§6c|6c|build-loop)\s+checkpoint\b"
+                r"|\bcheckpoint\s+of\s+an\s+uncommitted\b"
+                r"|^(?:chore|wip):\s*(checkpoint)\b",
+                re.I,
+            )),
+            # white-box pass / test phase
+            ("white-box", re.compile(r"\bwhite[\s-]?box\s+(?:pass|tests?|phase|round)\b", re.I)),
+            # nit / review cull
+            ("cull", re.compile(r"\b(?:nit|nitpick|review)\s+cull\b", re.I)),
+        ]
+        if verbs_alt:
+            self._contextual_res.append((
+                "review-ledger",
+                re.compile(rf"\b(?:review[-_ ]?ledger|ledger)\s+(?:{verbs_alt})\b", re.I),
+            ))
+
+        # 3. General spec-id shapes (standalone tokens only).
+        self._spec_shape_res: list[tuple[str, re.Pattern[str]]] = [
+            ("spec_s", re.compile(r"(?<![A-Za-z0-9_])S\d+(?:[–-]S\d+)?(?![A-Za-z0-9_])")),
+            ("spec_n", re.compile(r"(?<![A-Za-z0-9_])N\d+(?:[–-]N\d+)?(?![A-Za-z0-9_])")),
+            ("spec_p", re.compile(r"(?<![A-Za-z0-9_])P\d+(?:\.\d+)?(?![A-Za-z0-9_])")),
+            ("spec_q", re.compile(r"(?<![A-Za-z0-9_])Q-\d+(?:\.\.Q-\d+)?(?![A-Za-z0-9_])")),
+            ("spec_r_paren", re.compile(r"\(r\d+\)?")),
+            ("spec_r", re.compile(r"(?<![A-Za-z0-9_/.])r[1-9](?![A-Za-z0-9_])")),
+            ("spec_slice", re.compile(r"(?<![A-Za-z0-9_])slice[\s_-]+\d+(?![A-Za-z0-9_])", re.I)),
+            ("spec_chunk", re.compile(r"(?<![A-Za-z0-9_])chunk[\s_-]+[A-Z](?![A-Za-z0-9_])")),
+        ]
+
+        # 4. Model and agent names (combined for speed; case-sensitive for short/ambiguous names).
+        case_sensitive_models = {"Sol", "Neon", "Opus", "Fable"}
+        cs = sorted((n for n in self.word_lists.model_names if n in case_sensitive_models), key=len, reverse=True)
+        ci = sorted((n for n in self.word_lists.model_names if n not in case_sensitive_models), key=len, reverse=True)
+        self._model_res: list[re.Pattern[str]] = []
+        if cs:
+            self._model_res.append(re.compile(rf"(?<![A-Za-z0-9_])(?:{'|'.join(re.escape(n) for n in cs)})(?![A-Za-z0-9_])"))
+        if ci:
+            self._model_res.append(re.compile(rf"(?<![A-Za-z0-9_])(?:{'|'.join(re.escape(n) for n in ci)})(?![A-Za-z0-9_])", re.I))
+
+        # 5. Per-project --spec <file> ids (combined for speed).
+        if self.word_lists.spec_ids:
+            spec_sorted = sorted(self.word_lists.spec_ids, key=len, reverse=True)
+            self._custom_spec_re: re.Pattern[str] | None = re.compile(
+                rf"(?<![A-Za-z0-9_])(?:{'|'.join(re.escape(s) for s in spec_sorted)})(?![A-Za-z0-9_])"
+            )
+        else:
+            self._custom_spec_re = None
+
+        # 6. Rollout-state shapes (comments and test names; never commit messages).
+        # Ordered so compound phrases like "Adapted from <sha>" win over bare SHA tokens.
+        self._rollout_res: list[tuple[str, re.Pattern[str]]] = [
+            # trial / experiment as a label of the change (never domain trials/studies/H10 experiments)
+            ("trial", re.compile(
+                r"\(\s*(trial)(?=\s*[,):;—–-]|\s*\))"
+                r"|\[\s*(trial)(?=\s*[,:\];—–-]|\s*\])"
+                r"|\b(trial\s+(?:only|branch|rollout|build|version|impl(?:ementation)?|code|copy|flag|screen|prototype))\b",
+                re.I,
+            )),
+            ("trial", re.compile(r"(?:^|[—–-]\s*)(TRIAL)(?=\s*[:(\n]|$)")),
+            ("experiment", re.compile(
+                r"\(\s*(experiment)(?=\s*[,):;—–-]|\s*\))"
+                r"|\[\s*(experiment)(?=\s*[,:\];—–-]|\s*\])"
+                r"|\b((?:[A-Za-z][A-Za-z0-9-]*\s+)?experiment)(?=\s*(?:\([^)]*\))?\s*:)"
+                r"|\b(this\s+experiment)\b"
+                r"|\b(the\s+(?:quiet|new|current|loading|pairing|rejected|flag(?:ged)?)\s+experiment)\b"
+                r"|\b(the\s+experiment)\b"
+                r"|\b(experiment\s+(?:only|branch|rollout|flag|mode|harness|build|version|code))\b",
+                re.I,
+            )),
+            ("experiment", re.compile(r"(?:^|[—–-]\s*)(EXPERIMENT)\b|\b(EXPERIMENT)\s*(?:\(|:)")),
+            # "<Screen> only" scoping a rollout (clause-ending, never "Vitals only swaps..." or "Android only")
+            ("screen-only", re.compile(
+                r"\b((?:this|one|first|single|[A-Z][a-zA-Z0-9]+)\s+(?:screen|tab|page|view)\s+only)(?=[).,;:!?—–-]|$)"
+                r"|\b(only\s+on\s+(?:the\s+)?[A-Z][a-z]{2,20}\s+(?:screen|tab|page|view))(?=[).,;:!?—–-]|$)"
+                r"|(?:\(|,\s*|[—–]\s*)([A-Z][a-z]{2,20}\s+only)(?=[).,;:!?—–-]|$)"
+            )),
+            # "adapted from <sha|branch|commit|PR>"
+            ("adapted-from", re.compile(
+                r"\b((?:adapted|copied|ported|lifted|taken|extracted|derived)\s+from\s+"
+                r"(?:[0-9a-f]{7,40}|(?:the\s+)?(?:branch|commit|pr\s*#?\d+)))\b",
+                re.I,
+            )),
+            # bare commit SHA in a comment
+            ("commit-sha", re.compile(r"(?<![A-Za-z0-9_#x-])([0-9a-f]{7,40})(?![A-Za-z0-9_…-])")),
+            # "(owner, <date>)" / "owner <date>" / "per owner" attributions (never "Owner:" state header)
+            ("owner-date", re.compile(
+                r"(\(\s*owner\s*,?\s*20\d\d-\d\d-\d\d\s*\))"
+                r"|\b(owner\s*,?\s*20\d\d-\d\d-\d\d)\b"
+                r"|\b(per\s+owner)\b",
+                re.I,
+            )),
+            # "upstream" as a release/branch state (never dataflow "merged upstream" or "upstream bug")
+            ("upstream", re.compile(
+                r"\b((?:off|on|disabled|enabled)\s+by\s+default\s+upstream)\b"
+                r"|\b(pending\s+upstream(?:\s+(?:review|merge|pr|release))?)\b"
+                r"|\b((?:not\s+yet|already|still)\s+(?:in|on)\s+upstream)\b"
+                r"|\b(upstream\s+(?:main|master|branch|release|pr))\b"
+                r"|\b((?:ships?|land(?:s|ed)?|merg(?:es|ed))\s+(?:to|into|in)\s+upstream)\b",
+                re.I,
+            )),
+            # "for now" temporary scope (never quoted UI copy like "Skip for now")
+            ("for-now", re.compile(r"\b(for\s+now)\b", re.I)),
+            # "not yet" rollout state (never runtime "not yet valid" / "not yet open")
+            ("not-yet", re.compile(
+                r"\b(not\s+yet\s+(?:implemented|supported|wired|migrated|ported|converted|"
+                r"enabled|shipped|landed|merged|on\s+main|on\s+master|in\s+main|upstream|"
+                r"built|hooked\s+up|switched\s+over|rolled\s+out|flipped))\b",
+                re.I,
+            )),
+            # "until ... lands/ships/merges" for delivery artifacts (never async "until the read lands")
+            ("until-lands", re.compile(
+                r"\b(until\b[^.;\n]{0,45}\b(?:ships?|merges?))\b"
+                r"|\b(until\s+(?:the\s+|this\s+|that\s+|a\s+|an\s+)?(?:[a-z0-9_-]+\s+){0,3}"
+                r"(?:pr|pull\s+request|branch|patch|refactor|migration|rewrite|rework|change|"
+                r"feature|phase|step|stack|ticket|issue|upstream|clean-?up|#\d+)\s+lands?)\b",
+                re.I,
+            )),
+            # "used to <verb>" history narration (case-sensitive on lowercase "used"; excludes passive voice)
+            ("used-to", re.compile(r"\b(used\s+to\s+[a-z]+)\b")),
+        ]
+
+    def _is_repo_allowed(self, token: str, canonical: str = "") -> bool:
+        t = " ".join(token.strip("()[] ").lower().split())
+        if t in self.repo_allowed:
+            return True
+        if canonical:
+            canon_low = canonical.lower()
+            if canon_low in self.repo_allowed or canon_low.replace("-", " ") in self.repo_allowed:
+                return True
+        # Also check constituent words for hyphenated/parenthetical forms like "(pilot)"
+        stripped = re.sub(r"[^a-z0-9\s-]", "", t).strip()
+        if stripped and stripped in self.repo_allowed:
+            return True
+        return False
+
+    def _is_regex_allowed(self, word: str, full_text: str) -> bool:
+        return any(rx.search(word) or rx.search(full_text) for rx in self.allow_regexes)
+
+    def _is_false_spec_token(self, shape: str, token: str, text: str, start: int, end: int) -> bool:
+        # Skip matches inside URLs or email addresses.
+        left = text[:start]
+        if re.search(r"https?://\S*$", left):
+            return True
+
+        if shape == "spec_p":
+            # Statistical percentiles: P50, P75, P80, P90, P95, P99, P99.9
+            if token in ("P50", "P75", "P80", "P90", "P95", "P99", "P99.5", "P99.9"):
+                return True
+            # Hardware/sensor/part numbers like "P0" priority in AGENTS or "P25" when not spec?
+            # Note: P1, P2, P2.1..P2.5, P3, P4, P5 are genuine spec/phase ids!
+            if token == "P0":
+                return True
+
+        if shape == "spec_n":
+            # AASM sleep stages N1, N2, N3 in sleep-tracking code/comments
+            if token in ("N1", "N2", "N3") and re.search(
+                r"\b(?:sleep|nrem|rem|stage|stages|hypnogram|awake|light|deep|slow[- ]wave)\b",
+                text,
+                re.I,
+            ):
+                return True
+
+        if shape == "spec_s":
+            # Universal non-spec collisions: AWS S3 storage, cardiac S1/S2 heart sounds
+            if token == "S3" and re.search(r"\b(?:aws|bucket|s3://|storage)\b", text, re.I):
+                return True
+            if token in ("S1", "S2") and re.search(r"\bheart sounds?\b", text, re.I):
+                return True
+
+        if shape == "spec_r":
+            # Avoid matching `r1` inside regex literals or math expressions like "r1 + r2" or "r1/r2"
+            # Wait: check if preceded by a dot or slash or backtick-method, or followed by "="
+            before = text[max(0, start - 2):start]
+            after = text[end:min(len(text), end + 2)]
+            if before.endswith(".") or after.startswith("("):
+                return True
+            # Skip r0..r9 when used as math/variable names like "r1 = ..." or "r1, r2"
+            if re.match(r"^\s*=", text[end:]):
+                return True
+
+        return False
+
+    def _is_false_model_hit(self, name: str, text: str, start: int, end: int) -> bool:
+        left = text[:start]
+        if re.search(r"https?://\S*$", left):
+            return True
+        # In BYOK LLM provider code/comments/tests, skip when discussing API providers/keys/endpoints?
+        # Keep model hits strict for Co-Authored-By and build-loop notes; let repo lexicon /
+        # .phase-name-scan / inline allow handle projects that legitimately mention LLM names.
+        return False
+
+    def _is_false_rollout_hit(self, canonical: str, token: str, text: str, start: int, end: int) -> bool:
+        left = text[:start]
+        if re.search(r"(?:https?://|doi:)\S*$", left, re.I):
+            return True
+
+        if canonical == "screen-only":
+            first_word = token.split()[0].lower()
+            if first_word in NON_SCREEN_ONLY_WORDS:
+                return True
+
+        elif canonical == "adapted-from":
+            last_tok = token.split()[-1]
+            # If the target looks like lowercase hex (not "branch"/"commit"/"PR"),
+            # require both a digit and a-f so ordinary English words like "decoded" don't match.
+            if re.fullmatch(r"[0-9a-f]{7,40}", last_tok) and not (
+                re.search(r"[0-9]", last_tok) and re.search(r"[a-f]", last_tok)
+            ):
+                return True
+
+        elif canonical == "commit-sha":
+            if not (re.search(r"[0-9]", token) and re.search(r"[a-f]", token)):
+                return True
+            # Skip 32-bit BLE SIG base-UUID prefixes like 0000180d, 00002a37.
+            if re.fullmatch(r"0000[0-9a-f]{4}", token):
+                return True
+            # Skip truncated UUID prefixes like 6e40fff0… or 6e40fff0...
+            if text[end:].startswith(("…", "...")):
+                return True
+
+        elif canonical == "for-now":
+            # Skip UI copy references like "Skip for now" or quoted labels.
+            if re.search(r"\bskip\s+$", left, re.I):
+                return True
+            if (left.count('"') % 2 == 1) or (left.count("'") % 2 == 1):
+                return True
+
+        elif canonical == "used-to":
+            if PASSIVE_USED_TO_RE.search(left):
+                return True
+
+        return False
+
+    def scan_text(
+        self,
+        path: str,
+        line: int,
+        text: str,
+        display_text: str,
+        kind: str,
+    ) -> list[Hit]:
+        hits: list[Hit] = []
+        seen_spans: list[tuple[int, int]] = []
+
+        def overlaps(s: int, e: int) -> bool:
+            return any(not (e <= os or s >= oe) for os, oe in seen_spans)
+
+        def record(word: str, list_name: str, canonical: str, s: int, e: int) -> None:
+            if overlaps(s, e):
+                return
+            if self._is_repo_allowed(word, canonical):
+                return
+            if self._is_regex_allowed(word, display_text):
+                return
+            seen_spans.append((s, e))
+            hits.append(Hit(path=path, line=line, word=word, list=list_name, text=display_text, kind=kind))
+
+        # 1. Standalone process words
+        if self._standalone_re is not None:
+            for m in self._standalone_re.finditer(text):
+                tok = m.group(0)
+                record(tok, "process", tok.lower(), m.start(), m.end())
+
+        # 2. Contextual process words
+        for canonical, rx in self._contextual_res:
+            for m in rx.finditer(text):
+                # Prefer the first non-None capture group when present so leading/trailing
+                # framing punctuation like ": green -" reports "green".
+                tok = m.group(0)
+                s, e = m.start(), m.end()
+                for idx in range(1, (rx.groups or 0) + 1):
+                    if m.group(idx) is not None:
+                        tok = m.group(idx)
+                        s, e = m.start(idx), m.end(idx)
+                        break
+                record(tok, "process", canonical, s, e)
+
+        # 3. Spec id shapes
+        for shape, rx in self._spec_shape_res:
+            for m in rx.finditer(text):
+                tok = m.group(0)
+                if self._is_false_spec_token(shape, tok, text, m.start(), m.end()):
+                    continue
+                record(tok, "spec", tok, m.start(), m.end())
+
+        # 4. Model / agent names
+        for rx in self._model_res:
+            for m in rx.finditer(text):
+                tok = m.group(0)
+                if self._is_false_model_hit(tok, text, m.start(), m.end()):
+                    continue
+                record(tok, "spec", tok, m.start(), m.end())
+
+        # 5. Per-project --spec ids
+        if self._custom_spec_re is not None:
+            for m in self._custom_spec_re.finditer(text):
+                tok = m.group(0)
+                record(tok, "spec", tok, m.start(), m.end())
+
+        # 6. Rollout-state shapes (file comments and test names; never commit messages)
+        if kind != "commit":
+            for canonical, rx in self._rollout_res:
+                for m in rx.finditer(text):
+                    tok = m.group(0)
+                    s, e = m.start(), m.end()
+                    for idx in range(1, (rx.groups or 0) + 1):
+                        if m.group(idx) is not None:
+                            tok = m.group(idx)
+                            s, e = m.start(idx), m.end(idx)
+                            break
+                    if self._is_false_rollout_hit(canonical, tok, text, s, e):
+                        continue
+                    record(tok, "rollout", canonical, s, e)
+
+        return hits
+
+    def scan_path(self, rel_path: str) -> list[Hit]:
+        """Scan an added or renamed file path by splitting path separators and underscores/hyphens."""
+        if Path(rel_path).name == REPO_CONFIG_NAME:
+            return []
+        hits: list[Hit] = []
+        seen_words: set[str] = set()
+        # Normalize path into space-separated tokens so word-boundary rules apply cleanly,
+        # while keeping original path for display.
+        normalized = re.sub(r"[/._-]+", " ", rel_path)
+        tokens = normalized.split()
+
+        def emit(word: str, list_name: str, canonical: str) -> None:
+            key = f"{list_name}:{word.lower()}"
+            if key in seen_words:
+                return
+            if self._is_repo_allowed(word, canonical):
+                return
+            if self._is_regex_allowed(word, rel_path):
+                return
+            seen_words.add(key)
+            hits.append(Hit(path=rel_path, line=0, word=word, list=list_name, text=rel_path, kind="path"))
+
+        # Standalone process words in path
+        if self._standalone_re is not None:
+            for m in self._standalone_re.finditer(normalized):
+                tok = m.group(0)
+                emit(tok, "process", tok.lower())
+
+        # Path-specific phase/process/rollout tokens: phase7, pilot, slice1, trial1, experiment1
+        for tok in tokens:
+            low = tok.lower()
+            if re.fullmatch(r"phase\d+[a-z]?", low):
+                emit(tok, "process", "phase")
+            elif re.fullmatch(r"slice\d+", low):
+                emit(tok, "spec", tok)
+            elif low == "pilot" or re.fullmatch(r"pilot\d+", low):
+                emit(tok, "process", "pilot")
+            elif re.fullmatch(r"trial\d+", low):
+                emit(tok, "rollout", "trial")
+            elif re.fullmatch(r"experiment\d+", low):
+                emit(tok, "rollout", "experiment")
+            elif re.fullmatch(r"q-\d+", low):
+                emit(tok, "spec", tok)
+            elif re.fullmatch(r"r[1-9]", low) and "test" in [t.lower() for t in tokens]:
+                emit(tok, "spec", tok)
+
+        # Compound path pairs like "red phase", "green phase", "slice 1", "review round"
+        for canonical, rx in self._contextual_res:
+            for m in rx.finditer(normalized):
+                tok = m.group(0)
+                for idx in range(1, (rx.groups or 0) + 1):
+                    if m.group(idx) is not None:
+                        tok = m.group(idx)
+                        break
+                emit(tok, "process", canonical)
+
+        # Also check hyphenated tokens like "q-12", "step-back", "nit-cull" directly on segments
+        for m in re.finditer(r"(?<![A-Za-z0-9])(Q-\d+|slice[-_]\d+)(?![A-Za-z0-9])", rel_path, re.I):
+            emit(m.group(1), "spec", m.group(1))
+
+        # Model names as standalone path tokens
+        model_lower = {m.lower(): m for m in self.word_lists.model_names}
+        for tok in tokens:
+            if tok.lower() in model_lower:
+                emit(tok, "spec", model_lower[tok.lower()])
+
+        # Custom --spec ids as standalone path tokens
+        if self._custom_spec_re is not None:
+            for m in self._custom_spec_re.finditer(rel_path):
+                tok = m.group(0)
+                emit(tok, "spec", tok)
+
+        return hits
+
+    def scan_commit(self, sha: str, lines: list[str]) -> list[Hit]:
+        hits: list[Hit] = []
+        path = f"commit/{sha}"
+        skip_next = False
+        for lineno, raw_line in enumerate(lines, 1):
+            if SKIP_COMMIT_LINE_RE.match(raw_line):
+                continue
+            if ALLOW_MARKER_RE.search(raw_line):
+                skip_next = True
+                continue
+            if skip_next:
+                skip_next = False
+                continue
+            # Strip conventional-commit prefix "fix(scope):" or "test(scope):" only for the
+            # verb itself, while keeping the scope "(scope)" and subject text scannable!
+            text = raw_line
+            if lineno == 1:
+                text = re.sub(r"^(?:fix|feat|test|docs|chore|perf|refactor|build|ci|style|wip)(?=[(:])", "", text, count=1)
+            # Process words and rollout state are allowed in commit text; spec ids and agent names are not
+            # (owner, 2026-12-16: "spec phases don't belong here, but process phases can be beneficial").
+            hits.extend(h for h in self.scan_text(path, lineno, text, raw_line.strip(), "commit")
+                        if h.list not in ("process", "rollout"))
+        return hits
+
+
+# ---------------------------------------------------------------------------
+# End-to-end range scan
+# ---------------------------------------------------------------------------
+
+def scan_repo(
+    repo: Path,
+    base: str | None,
+    head: str,
+    word_lists: WordLists,
+    allow_regexes: list[re.Pattern[str]],
+) -> tuple[str, str, list[Hit], set[str]]:
+    merge_base, head_sha = resolve_range(repo, base, head)
+    repo_allowed = load_repo_allowed_words(repo, head)
+    scanner = Scanner(word_lists=word_lists, repo_allowed=repo_allowed, allow_regexes=allow_regexes)
+
+    hits: list[Hit] = []
+
+    # 1. Added and renamed file paths
+    for rel_path in get_added_and_renamed_paths(repo, merge_base, head_sha):
+        hits.extend(scanner.scan_path(rel_path))
+
+    # 2. Added comment / test-name lines in modified/added/renamed source files
+    added_lines_map = get_added_line_numbers(repo, merge_base, head_sha)
+    candidate_paths = [
+        p for p in sorted(added_lines_map)
+        if not any(p.lower().endswith(suf) for suf in GENERATED_SUFFIXES)
+    ]
+    blobs = get_file_contents_batch(repo, head_sha, candidate_paths)
+    for rel_path in candidate_paths:
+        content = blobs.get(rel_path)
+        if content is None:
+            continue
+        segments, allowed_lines = extract_scannable_file_segments(
+            rel_path, content, added_lines_map[rel_path]
+        )
+        for lineno, kind, seg_text, display in segments:
+            if lineno in allowed_lines:
+                continue
+            hits.extend(scanner.scan_text(rel_path, lineno, seg_text, display, kind))
+
+    # 3. Commit subjects and bodies in the range
+    for sha, msg_lines in get_commits(repo, merge_base, head_sha):
+        hits.extend(scanner.scan_commit(sha, msg_lines))
+
+    return merge_base, head_sha, hits, repo_allowed
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="phase-name-scan",
+        description="Scan a git range for build-process words, rollout state, spec ids and agent names.",
+        allow_abbrev=False,
+    )
+    parser.add_argument(
+        "range",
+        nargs="?",
+        help="Optional git range <base>..<head> or <base>...<head>.",
+    )
+    parser.add_argument(
+        "--repo",
+        type=Path,
+        default=Path("."),
+        help="Git repository to scan (default: current directory).",
+    )
+    parser.add_argument(
+        "--base",
+        help="Base revision (default: merge-base with the repo's default branch).",
+    )
+    parser.add_argument(
+        "--head",
+        default="HEAD",
+        help="Head revision to scan up to (default: HEAD).",
+    )
+    parser.add_argument(
+        "--spec",
+        dest="specs",
+        type=Path,
+        action="append",
+        default=[],
+        help="Spec or review-ledger file whose defined ids are added to the spec list (repeatable).",
+    )
+    parser.add_argument(
+        "--allow",
+        dest="allows",
+        action="append",
+        default=[],
+        help="Regex pattern for allowed hits (repeatable).",
+    )
+    parser.add_argument(
+        "--mstack",
+        type=Path,
+        default=MSTACK_ROOT,
+        help="Override mstack root used to derive process words.",
+    )
+    parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Emit machine-readable JSON output.",
+    )
+    parser.add_argument(
+        "--list-words",
+        action="store_true",
+        help="Print the derived word lists and exit 0.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        args = parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code) if isinstance(exc.code, int) else 2
+
+    if args.range and (args.base is not None or args.head != "HEAD"):
+        print("phase-name-scan: cannot combine positional range with --base or --head", file=sys.stderr)
+        return 2
+
+    base = args.base
+    head = args.head
+    if args.range:
+        if "..." in args.range:
+            base, head = args.range.split("...", 1)
+        elif ".." in args.range:
+            base, head = args.range.split("..", 1)
+        else:
+            print(f"phase-name-scan: range must contain '..' or '...': {args.range}", file=sys.stderr)
+            return 2
+        if not base or not head:
+            print(f"phase-name-scan: invalid range: {args.range}", file=sys.stderr)
+            return 2
+
+    for spec in args.specs:
+        if not spec.is_file():
+            print(f"phase-name-scan: spec file not found: {spec}", file=sys.stderr)
+            return 2
+
+    allow_regexes: list[re.Pattern[str]] = []
+    for raw in args.allows:
+        try:
+            allow_regexes.append(re.compile(raw))
+        except re.error as exc:
+            print(f"phase-name-scan: invalid --allow regex {raw!r}: {exc}", file=sys.stderr)
+            return 2
+
+    skill_dir = args.mstack / "skills" / "build-loop"
+    if not skill_dir.is_dir():
+        skill_dir = SKILL_DIR
+
+    word_lists = build_word_lists(skill_dir=skill_dir, mstack_root=args.mstack, spec_paths=args.specs)
+
+    if args.list_words:
+        if args.json:
+            print(json.dumps(asdict(word_lists), indent=2, sort_keys=True))
+        else:
+            print("process (standalone):", ", ".join(word_lists.process_standalone))
+            print("process (contextual):", ", ".join(word_lists.process_contextual))
+            print("review-ledger verbs:", ", ".join(word_lists.review_ledger_verbs))
+            print("models (spec):", ", ".join(word_lists.model_names))
+            print("rollout:", ", ".join(word_lists.rollout_rules))
+            if word_lists.spec_ids:
+                print("spec file ids:", ", ".join(word_lists.spec_ids))
+        return 0
+
+    try:
+        merge_base, head_sha, hits, repo_allowed = scan_repo(
+            repo=args.repo,
+            base=base,
+            head=head,
+            word_lists=word_lists,
+            allow_regexes=allow_regexes,
+        )
+    except (RuntimeError, OSError) as exc:
+        print(f"phase-name-scan: {exc}", file=sys.stderr)
+        return 2
+
+    if args.json:
+        payload = {
+            "repo": str(args.repo.resolve()),
+            "base": merge_base,
+            "head": head_sha,
+            "count": len(hits),
+            "repo_allowed_count": len(repo_allowed),
+            "hits": [asdict(h) for h in hits],
+        }
+        print(json.dumps(payload, indent=2))
+    else:
+        for hit in hits:
+            print(hit.format_line())
+
+    return 1 if hits else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

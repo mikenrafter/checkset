@@ -1,0 +1,58 @@
+{
+  "build_loop_docs": [
+    "green",
+    "hardening",
+    "pilot",
+    "red",
+    "review loop",
+    "spec gate",
+    "spec review gate"
+  ],
+  "mstack_lexicon_models": [
+    "Fable",
+    "Neon",
+    "Opus",
+    "Sol",
+    "Sonnet"
+  ],
+  "mstack_lexicon_process": [
+    "concern bar",
+    "core lines",
+    "going cold",
+    "green",
+    "holdout",
+    "implementer",
+    "large fix round",
+    "orchestrator",
+    "practice digest",
+    "practice questions",
+    "quirks ledger",
+    "red",
+    "retro",
+    "reviewer",
+    "structure concern"
+  ],
+  "review_ledger_verbs": [
+    "argue",
+    "brief",
+    "checkpoint",
+    "context",
+    "cull",
+    "hardening",
+    "html",
+    "implementation-check",
+    "init",
+    "new-approach",
+    "next",
+    "outcome",
+    "owner-ok",
+    "plan",
+    "plan-answer",
+    "plan-status",
+    "round",
+    "stash",
+    "status",
+    "threat-model"
+  ],
+  "spec_file_ids": []
+}
