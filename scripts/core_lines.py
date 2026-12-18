@@ -1,7 +1,7 @@
-"""The one line counter for every line count in mstack (owner, 2026-12-17, SB 2 and SB 8).
+"""The shared line counter for checkset.
 
-Used by review-ledger (fix-round budget), pr-stacks' pr-size (PR and stack-layer caps),
-comment-density and structure-scan. Read references/line-counts.md for the rules in prose.
+Used by core-lines, pr-size, comment-density and structure-scan. Read docs/contracts.md
+for the command and count contracts.
 
 Path kinds, first match wins: fixture (never counted), test file (added code lines are test
 SLOC), generated (never counted), documentation (added lines only), source (classified line by
@@ -13,7 +13,8 @@ doctest lines) are test lines, not code.
 
 Core lines = added code lines. Credits: every 2 added comment lines take 1 off; every 3 added
 blank lines inside a method or class body take 1 off. Then subtract up to the configured
-added-documentation credit, floor at zero, and add non-source lines. All budgets and count reports use Count.credited_core.
+added-documentation credit, floor at zero, and add non-source lines. All budgets and count
+reports use Count.credited_core.
 
 The parser is a heuristic, not a compiler. Brace languages (Dart, Kotlin, TypeScript/JavaScript,
 Rust, Java, Swift, Go, C family): strings and comments are skipped; a `{` opens a class when its
