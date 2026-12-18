@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from parser_support import parser_warning
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import git_input
@@ -65,7 +66,7 @@ class ReviewFixes(unittest.TestCase):
         result = self.run_check('pr-size', 'check', '--base', 'side')
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
             'core 1/2000 = code 1 - comments 0 - in-body blanks 0 - docs 0 (source floored at 0) + other 0, tests 0/3500\n'
-            'ratio: test SLOC 0 is under 0.5 x credited core 1\nverdict: ratio\n', ''))
+            'ratio: test SLOC 0 is under 0.5 x credited core 1\nverdict: ratio\n', parser_warning('python')))
 
     def test_phase_selects_explicit_head_and_ancestor(self):
         # why: HEAD can be on a different branch from the requested scan.
@@ -139,7 +140,7 @@ class ReviewFixes(unittest.TestCase):
                                     ('comment-density', ('--base', 'base'), 0)]:
             with self.subTest(check=check):
                 result = self.run_check(check, *args)
-                self.assertEqual((result.returncode, result.stderr), (status, warning))
+                self.assertEqual((result.returncode, result.stderr), (status, warning + parser_warning('python')))
                 if check == 'core-lines':
                     self.assertEqual(json.loads(result.stdout)['total']['code'], 1)
                     self.assertEqual(set(json.loads(result.stdout)['paths']), {'valid.py'})

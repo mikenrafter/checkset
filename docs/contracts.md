@@ -46,13 +46,24 @@ files. A changed-line selection is not a stored finding baseline.
 
 Line and span measurement stays in core_lines. PR-size retains its caps, ratio,
 stack-plan exception and override log under `$XDG_STATE_HOME/pr-stacks`. Density limits and structure
-thresholds remain in the respective checks, unchanged from mstack. The parser
-recognizes Python indentation, brace-language declarations and hash-comment
-languages, with language-specific limitations. The moved tests cover Dart,
-Python, Kotlin, Rust and TypeScript examples; they do not establish compiler-level
-parsing for every accepted extension. Unknown languages count nonblank lines in
-the measurement API, but Git-mode density and structure checks select recognized
-source paths only.
+thresholds remain in the respective checks, unchanged from mstack.
+
+Dart and Python use `pattern_core.standards` when importable, or one persistent
+`pattern-core standards --stream` worker when the executable is on PATH. Line
+kinds and declaration spans share that provider across core-lines, pr-size,
+comment-density and structure-scan. Python docstrings retain the existing comment
+credit, and doctest examples retain their test-line treatment. Syntax errors
+produce tool errors instead of guessed measurements.
+
+Without pattern-core, the hand parser remains available and prints one warning
+per language to stderr. Other languages retain their brace or hash-comment
+heuristics. `scripts/hand_parsed_languages.json` lists their primary ownership;
+the ownership test rejects both an unlisted hand-parser language and a language
+that has moved to the AST provider without leaving the list. Fallback support
+for Dart and Python does not restore their primary hand-parser ownership.
+
+Unknown languages count nonblank lines in the measurement API, but Git-mode
+density and structure checks select recognized source paths only.
 
 ## Vocabulary and naming state
 

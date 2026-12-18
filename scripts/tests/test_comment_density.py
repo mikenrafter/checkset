@@ -7,6 +7,7 @@ classes the diff touches are checked. Run: python3 -I -m unittest discover -s sc
 import subprocess
 import tempfile
 import unittest
+from parser_support import parser_warning
 from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent.parent / "comment-density"
@@ -121,7 +122,7 @@ class CommentDensity(unittest.TestCase):
                                 cwd=self.repo, capture_output=True, text=True)
         self.assertEqual((result.returncode, result.stdout, result.stderr),
                          (1, "lib/kept.dart:1: readability: method kept (60 lines) has 0 comment lines; "
-                          "needs at least 1\n", ""))
+                          "needs at least 1\n", parser_warning("dart")))
 
     def test_tests_are_exempt(self):
         result = self.run_on({"test/a_test.dart": method("load", 60, comments=30)})

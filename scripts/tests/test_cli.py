@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from parser_support import parser_warning
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "scripts/tests/fixtures/structure"
@@ -99,7 +100,7 @@ class Cli(unittest.TestCase):
         (self.repo / "fresh.dart").write_text("void fresh() {\n  x();\n}\n")
         self.commit()
         result = self.run_cli("comment-density", "--base", "side")
-        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", parser_warning("dart")))
 
     def test_structure_scan_uses_merge_base_for_a_divergent_base(self):
         # why: base-only changes must not enroll old classes in the structure ratchet.
@@ -116,7 +117,7 @@ class Cli(unittest.TestCase):
         self.commit()
         result = self.run_cli("structure-scan", "--base", "side")
         self.assertEqual((result.returncode, result.stdout, result.stderr),
-                         (0, "caller knowledge p80: 0 over 0 classes; chain 3, 3+ classes\n", ""))
+                         (0, "caller knowledge p80: 0 over 0 classes; chain 3, 3+ classes\n", parser_warning("dart")))
 
     def test_rename_counts_the_whole_destination_as_added(self):
         # why: the no-renames contract counts a rename as deletion plus a complete addition.
@@ -132,7 +133,7 @@ class Cli(unittest.TestCase):
         result = self.run_cli("core-lines", "--base", "before-rename")
         # Ten source lines, no comment or blank credits; the deleted source earns no credit.
         counts = {"code": 10, "comments": 0, "body_blanks": 0, "tests": 0, "docs": 0, "other": 0}
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual((result.returncode, result.stderr), (0, parser_warning("python")))
         self.assertEqual(json.loads(result.stdout),
                          {"paths": {"new.py": counts}, "total": {**counts, "credits": {"comments": 0, "body_blanks": 0, "docs": 0}, "credited": 10}})
 
@@ -147,7 +148,7 @@ class Cli(unittest.TestCase):
         self.commit()
         result = self.run_cli("core-lines", "--base", "before-delete")
         counts = {"code": 2, "comments": 0, "body_blanks": 0, "tests": 0, "docs": 0, "other": 0}
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
+        self.assertEqual((result.returncode, result.stderr), (0, parser_warning("python")))
         self.assertEqual(json.loads(result.stdout),
                          {"paths": {"kept.py": counts}, "total": {**counts, "credits": {"comments": 0, "body_blanks": 0, "docs": 0}, "credited": 2}})
 
@@ -162,12 +163,12 @@ class Cli(unittest.TestCase):
         counted = self.run_cli("core-lines", "--base", "base")
         sized = self.run_cli("pr-size", "check", "--base", "base")
         # 130 code - 4/2 comments - min(100, 120) docs + 7 data = 35 core.
-        self.assertEqual((counted.returncode, counted.stderr), (0, ""))
+        self.assertEqual((counted.returncode, counted.stderr), (0, parser_warning("python")))
         self.assertEqual(json.loads(counted.stdout)["total"],
                          {"code": 130, "comments": 4, "body_blanks": 0, "tests": 40,
                           "docs": 120, "other": 7, "credits": {"comments": 2, "body_blanks": 0, "docs": 100}, "credited": 35})
         self.assertEqual((sized.returncode, sized.stdout, sized.stderr),
-                         (0, "core 35/2000 = code 130 - comments 2 - in-body blanks 0 - docs 100 (source floored at 0) + other 7, tests 40/3500\nverdict: ok\n", ""))
+                         (0, "core 35/2000 = code 130 - comments 2 - in-body blanks 0 - docs 100 (source floored at 0) + other 7, tests 40/3500\nverdict: ok\n", parser_warning("python")))
 
     def test_exact_range_uses_both_revisions_without_merge_base(self):
         # why: a review fix measures two supplied SHAs, even on divergent branches with HEAD elsewhere.
@@ -186,7 +187,7 @@ class Cli(unittest.TestCase):
         self.commit()
         self.git("checkout", "-q", "common")
         exact = self.run_cli("core-lines", "--base", "side", "--head", "main", "--json")
-        self.assertEqual((exact.returncode, exact.stderr), (0, ""))
+        self.assertEqual((exact.returncode, exact.stderr), (0, parser_warning("python")))
         # Exact range adds seven code, four comments, two docs and three other: 7 - 2 - 2 + 3 = 6.
         self.assertEqual(json.loads(exact.stdout)["total"],
                          {"code": 7, "comments": 4, "body_blanks": 0, "tests": 0,

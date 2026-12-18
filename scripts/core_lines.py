@@ -16,7 +16,9 @@ blank lines inside a method or class body take 1 off. Then subtract up to the co
 added-documentation credit, floor at zero, and add non-source lines. All budgets and count
 reports use Count.credited_core.
 
-The parser is a heuristic, not a compiler. Brace languages (Dart, Kotlin, TypeScript/JavaScript,
+Dart and Python use the optional pattern-core standards parser. Without it, the
+legacy parser below remains available with a stderr warning. Other languages
+use the legacy heuristic. Brace languages (Dart, Kotlin, TypeScript/JavaScript,
 Rust, Java, Swift, Go, C family): strings and comments are skipped; a `{` opens a class when its
 header names class/interface/enum/struct/trait/impl/object/mixin/extension/record, and a method
 when the header is a balanced `name(...)` that is not a call, a control keyword or an assignment
@@ -469,7 +471,7 @@ def _scan_hash(lines):
             for s in lines], []
 
 
-def _scan(text, path):
+def _scan_hand(text, path):
     lines = text.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
@@ -486,6 +488,72 @@ def _scan(text, path):
             for k in range(b.start - 1, b.end):
                 infos[k].test = True
     return infos, [b for b in blocks if b.kind in ("class", "method")]
+
+
+# AST-owned languages stay out of the primary hand-parser inventory; their old
+# implementation remains available only for installations missing pattern-core.
+STANDARDS_LANGUAGES = frozenset({'dart', 'python'})
+
+
+def hand_parsed_languages():
+    return (set(BRACE.values()) | set(PYTHON.values()) | set(HASH.values())) - STANDARDS_LANGUAGES
+
+
+def validate_hand_languages(listed):
+    """Both inventory growth and a missed migration fail the ownership check."""
+    actual = hand_parsed_languages()
+    errors = []
+    if actual - set(listed):
+        errors.append('unlisted hand-parser languages: ' + ', '.join(sorted(actual - set(listed))))
+    if set(listed) - actual:
+        errors.append('languages now served by pattern-core: ' + ', '.join(sorted(set(listed) - actual)))
+    return errors
+
+
+def _standards(text, lang, path):
+    from standards_backend import analyze
+    return analyze(text, lang, path)
+
+
+_warned = set()
+
+
+def _scan(text, path):
+    import sys
+    rows = text.splitlines()
+    lang = language(path, rows[0] if rows else '')
+    if lang not in STANDARDS_LANGUAGES:
+        return _scan_hand(text, path)
+    report = _standards(text, lang, path)
+    if report is None:
+        if lang not in _warned:
+            print(f'checkset: pattern-core unavailable; using hand parser for {lang}', file=sys.stderr)
+            _warned.add(lang)
+        return _scan_hand(text, path)
+    if report['errors']:
+        errors = report['errors']
+        raise RuntimeError('\n'.join(f"{path}:{e['line']}-{e['end_line']}: syntax error: {e['text']}" for e in errors))
+    declarations = report['declarations']
+    infos = []
+    doctest = False
+    for number, line in enumerate(report['lines'], 1):
+        kind = 'comment' if line['kind'] == 'docstring' else line['kind']
+        in_body = line['in_body']
+        if kind != 'code' or lang == 'python':
+            in_body |= any(d.get('body_start') is not None and d['body_start'] <= number <= d['body_end'] for d in declarations)
+        test = False
+        if lang == 'python' and line['kind'] == 'docstring':
+            stripped = rows[number - 1].strip()
+            if stripped.startswith('>>>') or (doctest and stripped and not stripped.startswith(('"""', "'''"))):
+                kind, test, doctest = 'code', True, True
+            else:
+                doctest = False
+        else:
+            doctest = False
+        infos.append(Line(kind, in_body, test))
+    scopes = [Block('class' if d['kind'] in ('class', 'mixin', 'extension', 'extension_type', 'enum') else 'method', d['name'], d['start'], d['end']) for d in declarations]
+    return infos, scopes
+
 
 
 def classify(text, path):
