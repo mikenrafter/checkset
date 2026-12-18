@@ -125,9 +125,8 @@ block-eligible families. Inferred public vocabulary remains advisory unless
 explicitly listed in `public_vocabulary`. Length, grammar, order, suffixes,
 collisions and missing rationale can never block.
 
-The optional `--gate` is a deviation from draft-v4 §12: enforcement requires an
-explicit invocation flag as well as approval-backed policy. This keeps the
-build-loop hook report-only while projects review rollout.
+Enforcement requires both the explicit `--gate` flag and approval-backed policy.
+Normal invocations remain advisory while projects review findings.
 
 A normal check exits 0 for findings. `--gate` exits 1 only for approved,
 deterministic, admitted findings absent from the reviewed baseline and without

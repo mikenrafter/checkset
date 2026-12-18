@@ -1,0 +1,23 @@
+#!/usr/bin/env -S python3 -I
+"""Regenerate the bundled phase vocabulary from an explicit mstack tree."""
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+from pathlib import Path
+import sys
+
+scripts = Path(__file__).resolve().parent
+sys.path.insert(0, str(scripts))
+loader = importlib.machinery.SourceFileLoader('phase_vocabulary_source', str(scripts / 'phase-name-scan'))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+module = importlib.util.module_from_spec(spec)
+sys.modules[loader.name] = module
+loader.exec_module(module)
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--mstack', required=True, type=Path)
+args = parser.parse_args()
+source = args.mstack.resolve()
+if not (source / 'docs/lexicon.md').is_file() or not (source / 'skills/build-loop').is_dir():
+    parser.error('--mstack must contain docs/lexicon.md and skills/build-loop')
+(scripts / 'phase_vocabulary.json').write_text(json.dumps(module.vocabulary_sources(source), indent=2, sort_keys=True) + '\n')

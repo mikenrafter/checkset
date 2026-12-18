@@ -1,4 +1,4 @@
-"""comment-density: readability errors for touched methods and classes (owner, 2026-12-17, SB 4).
+"""comment-density: readability errors for touched methods and classes.
 
 Methods of 50+ lines need 1-10 comment lines per 100 (at least 1); classes of 300+ lines need 10-30
 per 1000 class-level comment lines. Ceilings apply at every size. Tests are exempt; only methods and
@@ -71,7 +71,7 @@ class CommentDensity(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_ceiling_applies_to_short_methods(self):
-        # why: SB 4 "ceiling always": 10 per 100, so a 20-line method may hold 2 comment lines.
+        # why: 10 per 100, so a 20-line method may hold 2 comment lines.
         self.assertEqual(self.run_on({"lib/a.dart": method("f", 20, comments=2)}).returncode, 0)
         result = self.run_on({"lib/a.dart": method("f", 20, comments=3)})
         self.assertEqual(result.returncode, 1, result.stdout)

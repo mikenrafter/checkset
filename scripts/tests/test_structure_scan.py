@@ -1,4 +1,4 @@
-"""structure-scan: measured evidence for the scored structure concern (owner, 2026-12-17, SB 5 and SB 6).
+"""structure-scan: measured evidence for the scored structure concern.
 
 The fixture is the owner's test case: shared loading handlers that every screen re-implements
 (edge d3c53c24c) against one base each screen extends (edge stack4). The scan must flag the first
@@ -22,7 +22,7 @@ def scan(*args, cwd=None):
 
 class StructureScan(unittest.TestCase):
     def test_shared_handlers_reimplemented_per_screen_are_flagged(self):
-        # why: SB 6: the structure concern must flag this shape on each of the owner's questions.
+        # why: the structure concern must flag this shape on each measured structure dimension.
         # catches: counting framework calls as our boilerplate, or needing every class to repeat it.
         result = scan(*sorted((FIXTURE / "handlers").glob("*.dart")))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)

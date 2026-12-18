@@ -1,7 +1,6 @@
 """Committed Git inventories and advisory diagnostics; no rollout state is mutated."""
 import argparse
 from functools import partial
-import git_input
 import copy
 import datetime as dt
 from collections import Counter, defaultdict
@@ -12,6 +11,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+
+import git_input
 
 from .adapters import analyze
 from .rules import ConceptVocabulary, concepts, exposure, tokens
@@ -309,7 +310,7 @@ def main(argv=None):
     root = args.repo.resolve()
     try:
         head = git(root, 'rev-parse', 'HEAD').decode().strip()
-        base = git_input.merge_base(root, args.base, head, error_style='stderr')
+        base = git_input.merge_base(root, args.base, head, errors='replace', error_style='stderr')
         settings = Settings.load(root,args.config,args.baseline,args.exceptions,args.order,migration=bool(args.inventory and args.baseline_out))
         lexicon = Lexicon.load(root,settings,args.residual_executable)
         includes = args.include or settings.config.get('include', ['*'])
@@ -367,7 +368,7 @@ def main(argv=None):
         if args.baseline_out:
             destination=Path(args.baseline_out).resolve()
             if destination.is_relative_to(root):
-                raise ValueError('Checks cannot write proposals inside the repository; choose an output in the research sidecar and review it first')
+                raise ValueError('Checks cannot write proposals inside the repository; choose an output directory outside the repository and review it first')
             store(destination,proposal)
         exceptions = exception_report(found,settings,policy_date)
         report = dict(version=1, revisions=revisions, coverage=coverage, exceptions=exceptions,

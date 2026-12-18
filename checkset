@@ -13,8 +13,8 @@ CHECKS = {"core-lines": "core-lines", "core_lines": "core-lines",
 def main():
     if len(sys.argv) < 2 or sys.argv[1] not in CHECKS:
         print("usage: checkset <check> [args]\nchecks: " + ", ".join(sorted(CHECKS)),
-              file=sys.stdout if sys.argv[1:] == ["--help"] else sys.stderr)
-        return 0 if sys.argv[1:] == ["--help"] else 2
+              file=sys.stdout if sys.argv[1:] in (["--help"], ["-h"]) else sys.stderr)
+        return 0 if sys.argv[1:] in (["--help"], ["-h"]) else 2
     script = Path(__file__).resolve().parent / "scripts" / CHECKS[sys.argv[1]]
     os.execv(sys.executable, [sys.executable, "-I", str(script), *sys.argv[2:]])
 

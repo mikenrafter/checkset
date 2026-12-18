@@ -3,7 +3,7 @@
 `checkset <check> [args]` forwards arguments to the selected script using the
 current Python interpreter in isolated mode. It preserves the working directory,
 stdout, stderr and exit status. An unknown check or missing check exits 2;
-`checkset --help` exits 0.
+`checkset --help` and `checkset -h` exit 0.
 
 | Check | Inputs | Output | Exit codes |
 | --- | --- | --- | --- |
@@ -68,3 +68,12 @@ are invalidated by code signatures; moved code can cause recomputation.
 Unified findings and baselines across checks, staged or working-tree modes for
 the line checks, capabilities/version negotiation, packaging, scout installation
 and mstack compatibility wrappers remain outside this local scaffold.
+
+## Source encoding
+
+Pr-size, core-lines and comment-density skip committed files that are not valid
+UTF-8 and emit `warning: skipping non-UTF-8 file REV:PATH` on stderr. Skipped
+files contribute no counts or density findings; the exit code reflects the
+remaining files. Git diff text uses replacement decoding so a non-UTF-8 hunk
+cannot prevent selection of other files. Phase-name-scan also uses replacement
+decoding and scans comments around replacement characters.

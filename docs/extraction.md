@@ -142,3 +142,11 @@ mstack wrappers were changed.
 The queued final run completed with exit 0: 108 tests in 139.193 seconds,
 six resolver skips. A final targeted phase run after preserving partial-mstack
 fallbacks passed all 13 tests.
+
+## Vocabulary maintenance
+
+Run `python3 -I scripts/update-phase-vocabulary --mstack /path/to/mstack` to
+regenerate `scripts/phase_vocabulary.json` from build-loop documentation, the
+mstack lexicon and review-ledger commands. Set `CHECKSET_MSTACK=/path/to/mstack`
+when running the test suite to compare every snapshot field with live derivation.
+Without that explicit tree the parity test skips with a stated reason.

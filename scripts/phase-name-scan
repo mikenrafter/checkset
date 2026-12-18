@@ -5,7 +5,7 @@ Scans:
   - added and renamed file paths;
   - added lines that are comments, test names or string literals inside test names;
   - commit subjects and bodies in the range, for spec ids and agent names only; process
-  words and rollout state are allowed in commit text (owner, 2026-12-16).
+  words and rollout state are allowed in commit text.
 
 Ordinary code identifiers and UI strings are skipped.
 
@@ -438,6 +438,15 @@ def extract_spec_file_ids(spec_paths: list[Path]) -> list[str]:
                 maybe_add(qm.group(1))
 
     return sorted(ids)
+
+
+def vocabulary_sources(mstack_root: Path) -> dict:
+    """Derive the portable snapshot fields from an explicit mstack tree."""
+    skill_dir = mstack_root / "skills" / "build-loop"
+    process, models = _extract_mstack_lexicon_terms(mstack_root)
+    return dict(build_loop_docs=_extract_build_loop_terms(skill_dir),
+                mstack_lexicon_process=process, mstack_lexicon_models=models,
+                review_ledger_verbs=_extract_review_ledger_verbs(skill_dir), spec_file_ids=[])
 
 
 def build_word_lists(
@@ -1658,7 +1667,6 @@ class Scanner:
             if lineno == 1:
                 text = re.sub(r"^(?:fix|feat|test|docs|chore|perf|refactor|build|ci|style|wip)(?=[(:])", "", text, count=1)
             # Process words and rollout state are allowed in commit text; spec ids and agent names are not
-            # (owner, 2026-12-16: "spec phases don't belong here, but process phases can be beneficial").
             hits.extend(h for h in self.scan_text(path, lineno, text, raw_line.strip(), "commit")
                         if h.list not in ("process", "rollout"))
         return hits

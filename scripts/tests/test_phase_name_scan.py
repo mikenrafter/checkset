@@ -1,4 +1,4 @@
-"""Tests for build-loop/scripts/phase-name-scan."""
+"""Tests for phase-name-scan."""
 from __future__ import annotations
 
 import importlib.machinery
@@ -200,7 +200,7 @@ class PhaseNameScanFixturesTest(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     def test_commit_text_allows_process_words_but_not_spec_ids(self):
-        # WHY: owner, 2026-12-16: "spec phases don't belong here, but process phases can be beneficial".
+        # WHY: commit messages may discuss process, but must not leak specification ids.
         # catches: flagging process words in commit messages, or letting spec ids through there.
         with tempfile.TemporaryDirectory() as tmp:
             repo = _init_repo(Path(tmp))
@@ -327,7 +327,7 @@ class PhaseNameScanFixturesTest(unittest.TestCase):
     def test_bundled_and_live_word_lists_preserve_mstack_terms(self):
         # WHY: the bundled vocabulary preserves source terms; explicit mstack inputs
         # must also discover new rituals and review-ledger verbs.
-        # catches: hard-coding the word list instead of reading mstack files
+        # catches: losing entries from the bundled vocabulary
         live = MOD.build_word_lists()
         self.assertIn("hardening", live.process_standalone)
         self.assertIn("concern bar", live.process_standalone)
@@ -336,7 +336,8 @@ class PhaseNameScanFixturesTest(unittest.TestCase):
         self.assertIn("implementation-check", live.review_ledger_verbs)
         self.assertIn("Sol", live.model_names)
 
-        # Synthetic mstack tree with a brand-new lexicon ritual and review-ledger verb.
+        # catches: hard-coding terms instead of deriving explicit mstack inputs.
+        # Synthetic tree with a new ritual and review-ledger verb.
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "docs").mkdir()

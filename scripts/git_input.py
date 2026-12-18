@@ -5,17 +5,16 @@ existing committed-range semantics, including optional deletion anchors.
 """
 import re
 import subprocess
+import sys
 
 HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
 
-def git(repo, *args, binary=False, errors=None, error_style="diagnostic"):
-    """Run Git, returning text or bytes; nonzero exits raise RuntimeError.
-
-    error_style preserves the existing checks' diagnostic, command-prefixed,
-    or stderr-only failures. Binary mode leaves blob and NUL-list bytes intact.
-    """
-    options = {} if binary else {"text": True, "errors": errors}
+def git(repo, *args, binary=False, errors="replace", error_style="diagnostic"):
+    """Run Git as text or bytes; failures raise RuntimeError in the requested style."""
+    if error_style not in {"diagnostic", "command", "stderr"}:
+        raise ValueError(f"Unknown Git error style: {error_style}")
+    options = {} if binary else {"text": True, "encoding": "utf-8", "errors": errors}
     out = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, **options)
     if out.returncode != 0:
         diagnostic = out.stderr.decode(errors="replace") if binary else out.stderr
@@ -62,7 +61,16 @@ def added_lines(repo, old, new, anchors=False):
     return added, deleted
 
 
-
 def merge_base(repo, base, head="HEAD", **options):
     """Resolve the common ancestor of base and head, or raise RuntimeError."""
     return git(repo, "merge-base", base, head, **options).strip()
+
+
+def source_text(repo, revision, path):
+    """Read a UTF-8 blob, or warn and return None when its encoding is unsupported."""
+    content = git(repo, "show", f"{revision}:{path}", binary=True)
+    try:
+        return content.decode("utf-8")
+    except UnicodeDecodeError:
+        print(f"warning: skipping non-UTF-8 file {revision}:{path}", file=sys.stderr)
+        return None

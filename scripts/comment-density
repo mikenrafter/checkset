@@ -1,5 +1,5 @@
 #!/usr/bin/env -S python3 -I
-"""Comment density for the methods and classes a diff touches: readability errors (owner, 2026-12-17, SB 4).
+"""Comment density for the methods and classes a diff touches: readability errors.
 
   comment-density [--base REV] [--repo DIR]
 
@@ -19,6 +19,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core_lines  # noqa: E402
+import git_input  # noqa: E402
 
 METHOD_FLOOR_FROM, CLASS_FLOOR_FROM = 50, 300
 
@@ -83,13 +84,15 @@ def main():
     parser.add_argument("--repo", default=".")
     args = parser.parse_args()
     try:
-        merge_base = core_lines.merge_base(args.repo, args.base)
-        added, _ = core_lines.added_lines(args.repo, merge_base, "HEAD", anchors=True)
+        merge_base = git_input.merge_base(args.repo, args.base)
+        added, _ = git_input.added_lines(args.repo, merge_base, "HEAD", anchors=True)
         found = []
         for path, lines in sorted(added.items()):
             if not lines:
                 continue
-            text = core_lines._git(args.repo, "show", f"HEAD:{path}")
+            text = git_input.source_text(args.repo, "HEAD", path)
+            if text is None:
+                continue
             if core_lines.path_kind(path, text.split("\n", 1)[0]) != "source":
                 continue
             found += violations(text, path, lines)

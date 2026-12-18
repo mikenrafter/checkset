@@ -16,7 +16,7 @@ With Nix, supply Python and Git in a shell:
 nix shell nixpkgs#python3 nixpkgs#git # Provide the runtime dependencies.
 ```
 
-Without Nix: use Python 3.10 or newer and Git on your PATH. From this checkout:
+Without Nix: use Python 3.13 (tested; the code targets Python 3.10 or newer) and Git on your PATH. From this checkout:
 
 ```sh
 ./checkset --help # List the checks.
@@ -72,7 +72,6 @@ python3 -I -m unittest discover -s scripts/tests # Run the engine and CLI tests.
 The executable scripts own their thresholds and text reports; `checkset` forwards
 arguments and exit status. Tests and synthetic fixtures live in `scripts/tests`.
 See [the extraction record](docs/extraction.md) for provenance and test counts.
-This repository is excluded from a truss trial because mstack relies on these checks.
 
 ## Credits
 

@@ -51,7 +51,7 @@ class PrSize(unittest.TestCase):
         self.git("commit", "-qm", "change")
 
     def test_owner_example_passes_with_credits(self):
-        # WHY: SB 8 (owner, 2026-12-17): 1,900 core + 400 comments (-200) + 150 README (-100, capped) = 1,600.
+        # WHY: 1,900 core + 400 comments (-200) + 150 README (-100, capped) = 1,600.
         # catches: credits not applied, an uncapped doc credit, or credits taken off tests.
         self.change(core=1900, comments=400, readme=150, tests=900)
         result = self.check()
@@ -77,7 +77,7 @@ class PrSize(unittest.TestCase):
         self.assertEqual(self.check().returncode, 0)
 
     def test_rust_test_module_counts_as_tests(self):
-        # WHY: co-located test regions count as tests, not core (SB 8).
+        # WHY: co-located test regions count as tests, not core.
         body = "fn a() -> u8 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n" + "    t();\n" * 297 + "}\n"
         self.write("src/a.rs", body)
         self.git("add", ".")
@@ -87,7 +87,7 @@ class PrSize(unittest.TestCase):
         self.assertIn("tests 300/3500", result.stdout)
 
     def test_refactor_only_needs_an_owner_signoff_and_is_logged(self):
-        # WHY: SB 8a (owner, 2026-12-17): a refactor-only PR may skip the test ratio, with the owner's
+        # WHY: a refactor-only PR may skip the test ratio, with the owner's
         # signoff recorded where `report` shows it; the caps still apply.
         # catches: waiving the ratio without a signoff, an unlogged waiver, or waiving the caps too.
         self.change(core=40)

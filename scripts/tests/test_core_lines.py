@@ -1,4 +1,4 @@
-"""Tests for core_lines, the one line counter every line count uses (owner, 2026-12-17, SB 2).
+"""Tests for core_lines, the one line counter every line count uses.
 
 Core lines are added code lines in source files that are not tests, fixtures or generated. Every 2
 added comment lines take 1 off; every 3 added blank lines inside a method or class body take 1 off.
@@ -122,7 +122,7 @@ class Credit(unittest.TestCase):
         self.assertEqual((count.code, count.comments, count.body_blanks), (2, 1, 1))
 
     def test_rust_test_module_counts_as_tests(self):
-        # why: co-located tests count as tests, not core (owner, 2026-12-17, SB 8).
+        # why: co-located tests count as tests, not core.
         text = "fn a() -> u8 {\n    1\n}\n\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n        assert_eq!(super::a(), 1);\n    }\n}\n"
         count = cl.count_added(text, set(range(1, 12)), "src/a.rs")
         self.assertEqual((count.code, count.tests), (3, 7))
@@ -183,7 +183,7 @@ class Diff(unittest.TestCase):
         self.assertEqual(total.tests, 3)     # every added test line, no credits
 
     def test_docs_and_fixtures(self):
-        # why: doc lines are tallied for pr-size's doc credit; fixtures are not counted at all (SB 8).
+        # why: doc lines are tallied for pr-size's doc credit; fixtures are not counted at all.
         Path(self.repo, "README.md").write_text("one\ntwo\n")
         Path(self.repo, "test/fixtures").mkdir(parents=True)
         Path(self.repo, "test/fixtures/a.json").write_text("{}\n")

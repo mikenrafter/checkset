@@ -1,11 +1,11 @@
 #!/usr/bin/env -S python3 -I
-"""Measured evidence for the scored structure concern (owner, 2026-12-17, SB 5 and SB 6).
+"""Measured evidence for the scored structure concern.
 
   structure-scan FILE...                    # scan these files
   structure-scan [--base REV] [--repo DIR]  # classes the diff touches, against the repo's source
   --api FILE (repeatable): count caller knowledge only of the names those files define (one abstraction)
 
-Three of the owner's questions, measured over classes (core_lines spans):
+Three structure measures, computed over classes (core_lines spans):
 - caller knowledge p80: per class, the distinct project-defined names it calls from outside itself,
   the named arguments it passes to them, and the hooks it overrides from a scanned base. Bases that
   other scanned classes extend are not callers. Flagged above KNOWLEDGE_P80.
@@ -25,6 +25,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core_lines  # noqa: E402
+import git_input  # noqa: E402
 
 KNOWLEDGE_P80, CHAIN, MIN_CLASSES = 5, 3, 3
 CALL = re.compile(r"(?:\b([A-Za-z_]\w*)\s*\??\.\s*)?\b([A-Za-z_]\w*)\s*(?:<[^()]*>)?\(")
@@ -146,10 +147,10 @@ def report(units, touched, api=()):
 
 def from_base(args):
     repo = Path(args.repo)
-    merge_base = core_lines.merge_base(repo, args.base)
-    added, _ = core_lines.added_lines(repo, merge_base, "HEAD")
+    merge_base = git_input.merge_base(repo, args.base)
+    added, _ = git_input.added_lines(repo, merge_base, "HEAD")
     units, touched = [], set()
-    for path in core_lines._git(repo, "ls-files").splitlines():
+    for path in git_input.git(repo, "ls-files").splitlines():
         file = repo / path
         if not file.is_file():
             continue

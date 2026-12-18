@@ -29,7 +29,7 @@ from pathlib import Path
 import fnmatch
 import re
 
-from git_input import HUNK, _git, added_lines, merge_base
+from git_input import HUNK, _git, added_lines, merge_base, source_text
 
 BRACE = {".dart": "dart", ".kt": "kotlin", ".kts": "kotlin", ".ts": "ts", ".tsx": "ts", ".js": "ts",
          ".jsx": "ts", ".mjs": "ts", ".cjs": "ts", ".rs": "rust", ".java": "java", ".swift": "swift",
@@ -522,7 +522,9 @@ def diff_counts(repo, old, new):
     added, deleted = added_lines(repo, old, new)
     counts = {}
     for path, lines in added.items():
-        content = _git(repo, "show", f"{new}:{path}") if lines else ""
+        content = source_text(repo, new, path) if lines else ""
+        if content is None:
+            continue
         kind = path_kind(path, content.split("\n", 1)[0])
         if kind == "test":
             infos = classify(content, path)

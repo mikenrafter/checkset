@@ -8,6 +8,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core_lines
+import git_input
 
 
 def main():
@@ -16,7 +17,7 @@ def main():
     parser.add_argument("--repo", default=".")
     args = parser.parse_args()
     try:
-        base = core_lines.merge_base(args.repo, args.base)
+        base = git_input.merge_base(args.repo, args.base)
         counts = core_lines.diff_counts(args.repo, base, "HEAD")
     except RuntimeError as error:
         print(f"core-lines: {error}", file=sys.stderr)

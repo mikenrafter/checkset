@@ -149,7 +149,7 @@ def parse_historical(blobs):
 
 
 def select_tip(root, default, base, cutoff):
-    """A second-parent merge base cannot prove default integration [spec §14]."""
+    """A second-parent merge base cannot prove default integration."""
     available=set(git(root,'rev-list',base).splitlines())
     commits=git(root,'log','--first-parent','--reverse','--format=%H %ct',default).splitlines()
     candidates=[commit for line in commits for commit,time in [line.split()] if commit in available and int(time)<=stamp(cutoff)]
