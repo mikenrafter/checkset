@@ -179,7 +179,7 @@ class Diff(unittest.TestCase):
         self.assertEqual(counts["lib/a.dart"].code, 3)
         self.assertEqual(counts["lib/a.dart"].comments, 2)
         total = cl.total(counts)
-        self.assertEqual(total.credited, 2)  # 3 code - 1 comment credit
+        self.assertEqual(total.credited, 3)  # class comments cannot credit added method code
         self.assertEqual(total.tests, 3)     # every added test line, no credits
 
     def test_docs_and_fixtures(self):
@@ -209,7 +209,7 @@ class Breakdown(unittest.TestCase):
         # why: raw comments and blanks differ from their credits; excess credits cannot consume data.
         # catches: displaying raw counts as credits or flooring after adding other lines.
         self.assertEqual(cl.Count(code=4, comments=7, body_blanks=8, docs=130, other=9).breakdown(),
-                         {"comments": 3, "body_blanks": 2, "docs": 100})
+                         {"comments": 3, "body_blanks": 1, "docstrings": 0, "docs": 0})
         self.assertEqual(cl.Count(code=4, comments=7, body_blanks=8, docs=130, other=9).credited_core(), 9)
 
 

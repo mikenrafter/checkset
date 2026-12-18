@@ -3,13 +3,13 @@
 
   comment-density [--base REV] [--repo DIR]
 
-Methods: 1-10 comment lines per 100 lines. The floor starts at 50 lines (at least 1); the ceiling
-applies at every size (rounded up, so a 1-10 line method may hold 1). Classes: 10-30 class-level
-comment lines per 1000 lines (comments outside the class's methods and their doc comments); the
-floor starts at 300 lines, the ceiling applies at every size. Doc comments directly above a method
-or class count for it. Spans and comment lines come from core_lines (references/line-counts.md).
-Test files and test regions are exempt; only methods and classes with an added line in
-merge-base(REV, HEAD)..HEAD are checked. Exit codes: 0 clean, 1 readability errors (file:line),
+Methods below 100 lines allow 0..min(ceil(30% of length), 10) comment lines.
+Methods of 100+ lines retain 1-10 per 100; classes retain 10-30 per 1000,
+with their floor starting at 300. Public method docstrings are excluded from
+density. Test files and test regions are exempt. Only touched declarations
+in merge-base(REV, HEAD)..HEAD are checked, including deletion anchors.
+Methods over the per-language size limit and shallow Dart/Python pass-throughs
+emit advisories. Exit codes: 0 clean or advisories only, 1 density errors,
 2 usage or git error.
 """
 import argparse
@@ -21,12 +21,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import core_lines  # noqa: E402
 import git_input  # noqa: E402
 
-METHOD_FLOOR_FROM, CLASS_FLOOR_FROM = 50, 300
+METHOD_FLOOR_FROM, CLASS_FLOOR_FROM = 100, 300
 
 
 def method_bounds(length):
-    low = max(1, length // 100) if length >= METHOD_FLOOR_FROM else 0
-    return low, math.ceil(length / 10)
+    if length < 100:
+        return 0, min(10, math.ceil(length * 3 / 10))
+    return max(1, length // 100), math.ceil(length / 10)
 
 
 def class_bounds(length):
@@ -46,6 +47,8 @@ def violations(text, path, added):
     infos = core_lines.classify(text, path)
     blocks = core_lines.blocks(text, path)
     methods = [b for b in blocks if b.kind == "method"]
+    public_docs = {number for b in blocks if b.visibility == 'public'
+                   for number in b.docstring_lines}
     found = []
     for block in blocks:
         if block.test:
@@ -56,7 +59,8 @@ def violations(text, path, added):
             continue
         length = block.end - block.start + 1
         if block.kind == "method":
-            comments = lead + sum(infos[k - 1].kind == "comment" for k in range(block.start, block.end + 1))
+            excluded = public_docs
+            comments = sum(infos[k - 1].kind == "comment" for k in span if k not in excluded)
             low, high = method_bounds(length)
         else:
             inner = set()
@@ -78,6 +82,11 @@ def violations(text, path, added):
     return found
 
 
+def advisories(text, path, added):
+    from method_rules import findings
+    return findings(text, path, added)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--base", default="origin/main")
@@ -86,7 +95,7 @@ def main():
     try:
         merge_base = git_input.merge_base(args.repo, args.base)
         added, _ = git_input.added_lines(args.repo, merge_base, "HEAD", anchors=True)
-        found = []
+        found, warnings = [], []
         for path, lines in sorted(added.items()):
             if not lines:
                 continue
@@ -96,10 +105,11 @@ def main():
             if core_lines.path_kind(path, text.split("\n", 1)[0]) != "source":
                 continue
             found += violations(text, path, lines)
+            warnings += advisories(text, path, lines)
     except RuntimeError as error:
         print(f"comment-density: {error}", file=sys.stderr)
         return 2
-    for line in found:
+    for line in found + warnings:
         print(line)
     return 1 if found else 0
 

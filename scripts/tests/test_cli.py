@@ -41,7 +41,7 @@ class Cli(unittest.TestCase):
         counts = {"code": 2, "comments": 2, "body_blanks": 0, "tests": 0, "docs": 0, "other": 0}
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout),
-                         {"paths": {"a.py": counts}, "total": {**counts, "credits": {"comments": 1, "body_blanks": 0, "docs": 0}, "credited": 1}})
+                         {"paths": {"a.py": counts}, "total": {**counts, "credits": {"comments": 1, "body_blanks": 0, "docstrings": 0, "docs": 0}, "credited": 1}})
         alias = self.run_cli("core_lines", "--base", "base")
         self.assertEqual((alias.returncode, alias.stdout, alias.stderr),
                          (result.returncode, result.stdout, result.stderr))
@@ -49,7 +49,7 @@ class Cli(unittest.TestCase):
     # tq: allow guarded-assert cases starts with five literal cases and always executes all fifteen.
     def test_dispatch_preserves_full_reports_errors_and_help(self):
         # why: argument forwarding must preserve stdout, stderr and findings versus tool-failure exits.
-        (self.repo / "a.dart").write_text("void load() {\n" + "  x();\n" * 58 + "}\n")
+        (self.repo / "a.dart").write_text("void load() {\n" + "  x();\n" * 98 + "}\n")
         self.commit()
         handlers = sorted((FIXTURES / "handlers").glob("*.dart"))
         cases = [("comment-density", ["--base", "base"], 1),
@@ -85,13 +85,13 @@ class Cli(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["total"],
                          {"code": 2, "comments": 0, "body_blanks": 0, "tests": 0,
-                          "docs": 0, "other": 0, "credits": {"comments": 0, "body_blanks": 0, "docs": 0}, "credited": 2})
+                          "docs": 0, "other": 0, "credits": {"comments": 0, "body_blanks": 0, "docstrings": 0, "docs": 0}, "credited": 2})
 
     def test_comment_density_uses_merge_base_for_a_divergent_base(self):
         # why: changes unique to the base must not touch an old uncommented method.
         # catches: comment-density compares directly to args.base instead of the merge-base.
         path = self.repo / "old.dart"
-        path.write_text("void old() {\n" + "  x();\n" * 58 + "}\n")
+        path.write_text("void old() {\n" + "  x();\n" * 98 + "}\n")
         self.commit()
         self.git("checkout", "-qb", "side")
         path.write_text(path.read_text().replace("x();", "y();"))
@@ -100,7 +100,8 @@ class Cli(unittest.TestCase):
         (self.repo / "fresh.dart").write_text("void fresh() {\n  x();\n}\n")
         self.commit()
         result = self.run_cli("comment-density", "--base", "side")
-        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", parser_warning("dart")))
+        advisory = "fresh.dart:1: advisory: shallow pass-through fresh\n" if not parser_warning("dart") else ""
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, advisory, parser_warning("dart")))
 
     def test_structure_scan_uses_merge_base_for_a_divergent_base(self):
         # why: base-only changes must not enroll old classes in the structure ratchet.
@@ -135,7 +136,7 @@ class Cli(unittest.TestCase):
         counts = {"code": 10, "comments": 0, "body_blanks": 0, "tests": 0, "docs": 0, "other": 0}
         self.assertEqual((result.returncode, result.stderr), (0, parser_warning("python")))
         self.assertEqual(json.loads(result.stdout),
-                         {"paths": {"new.py": counts}, "total": {**counts, "credits": {"comments": 0, "body_blanks": 0, "docs": 0}, "credited": 10}})
+                         {"paths": {"new.py": counts}, "total": {**counts, "credits": {"comments": 0, "body_blanks": 0, "docstrings": 0, "docs": 0}, "credited": 10}})
 
     def test_deleted_source_earns_no_core_line_credit(self):
         # why: deleting a source file must not subtract from additions in another file.
@@ -150,7 +151,7 @@ class Cli(unittest.TestCase):
         counts = {"code": 2, "comments": 0, "body_blanks": 0, "tests": 0, "docs": 0, "other": 0}
         self.assertEqual((result.returncode, result.stderr), (0, parser_warning("python")))
         self.assertEqual(json.loads(result.stdout),
-                         {"paths": {"kept.py": counts}, "total": {**counts, "credits": {"comments": 0, "body_blanks": 0, "docs": 0}, "credited": 2}})
+                         {"paths": {"kept.py": counts}, "total": {**counts, "credits": {"comments": 0, "body_blanks": 0, "docstrings": 0, "docs": 0}, "credited": 2}})
 
     def test_count_json_and_pr_size_agree_on_docs_and_data(self):
         # why: provisional JSON omitted the documentation credit and non-source additions.
@@ -166,9 +167,9 @@ class Cli(unittest.TestCase):
         self.assertEqual((counted.returncode, counted.stderr), (0, parser_warning("python")))
         self.assertEqual(json.loads(counted.stdout)["total"],
                          {"code": 130, "comments": 4, "body_blanks": 0, "tests": 40,
-                          "docs": 120, "other": 7, "credits": {"comments": 2, "body_blanks": 0, "docs": 100}, "credited": 35})
+                          "docs": 120, "other": 7, "credits": {"comments": 2, "body_blanks": 0, "docstrings": 0, "docs": 100}, "credited": 35})
         self.assertEqual((sized.returncode, sized.stdout, sized.stderr),
-                         (0, "core 35/2000 = code 130 - comments 2 - in-body blanks 0 - docs 100 (source floored at 0) + other 7, tests 40/3500\nverdict: ok\n", parser_warning("python")))
+                         (0, "core 35/2000 = code 130 - comments 2 - in-body blanks 0 - public docstrings 0 - docs 100 (source floored at 0) + other 7, tests 40/3500\nverdict: ok\n", parser_warning("python")))
 
     def test_exact_range_uses_both_revisions_without_merge_base(self):
         # why: a review fix measures two supplied SHAs, even on divergent branches with HEAD elsewhere.
@@ -192,7 +193,7 @@ class Cli(unittest.TestCase):
         self.assertEqual(json.loads(exact.stdout)["total"],
                          {"code": 7, "comments": 4, "body_blanks": 0, "tests": 0,
                           "docs": 2, "other": 3,
-                          "credits": {"comments": 2, "body_blanks": 0, "docs": 2}, "credited": 6})
+                          "credits": {"comments": 2, "body_blanks": 0, "docstrings": 0, "docs": 2}, "credited": 6})
 
     def test_unknown_check_is_an_invocation_error(self):
         # why: misspelling a check must never look like a clean scan.

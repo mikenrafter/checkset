@@ -1,6 +1,7 @@
 """comment-density: readability errors for touched methods and classes.
 
-Methods of 50+ lines need 1-10 comment lines per 100 (at least 1); classes of 300+ lines need 10-30
+Methods below 100 allow up to min(ceil(30%), 10); longer methods need 1-10 per 100.
+Classes of 300+ lines need 10-30
 per 1000 class-level comment lines. Ceilings apply at every size. Tests are exempt; only methods and
 classes the diff touches are checked. Run: python3 -I -m unittest discover -s scripts/tests
 """
@@ -56,15 +57,15 @@ class CommentDensity(unittest.TestCase):
                               capture_output=True, text=True)
 
     def test_long_method_without_comments_is_a_readability_error(self):
-        # catches: no floor, or a floor that skips 50-99 line methods (at least 1 at 50).
-        result = self.run_on({"lib/a.dart": method("load", 60)})
+        # catches: no floor for methods at the 100-line boundary.
+        result = self.run_on({"lib/a.dart": method("load", 100)})
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("lib/a.dart:1:", result.stdout)
         self.assertIn("readability", result.stdout)
         self.assertIn("load", result.stdout)
 
     def test_long_method_with_one_comment_passes(self):
-        result = self.run_on({"lib/a.dart": method("load", 60, comments=1)})
+        result = self.run_on({"lib/a.dart": method("load", 100, comments=1)})
         self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_doc_comment_above_the_method_counts(self):
@@ -72,11 +73,11 @@ class CommentDensity(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
 
     def test_ceiling_applies_to_short_methods(self):
-        # why: 10 per 100, so a 20-line method may hold 2 comment lines.
-        self.assertEqual(self.run_on({"lib/a.dart": method("f", 20, comments=2)}).returncode, 0)
-        result = self.run_on({"lib/a.dart": method("f", 20, comments=3)})
+        # why: ceil(30% of 20) permits six comment lines.
+        self.assertEqual(self.run_on({"lib/a.dart": method("f", 20, comments=6)}).returncode, 0)
+        result = self.run_on({"lib/a.dart": method("f", 20, comments=7)})
         self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("at most 2", result.stdout)
+        self.assertIn("at most 6", result.stdout)
 
     def test_untouched_methods_are_not_checked(self):
         # why: ratchet: only methods and classes the diff touches.
@@ -92,11 +93,11 @@ class CommentDensity(unittest.TestCase):
 
     def test_deleting_comments_touches_the_method(self):
         # catches: a deletion-only change skipping the check because no line was added.
-        self.write("lib/a.dart", method("load", 60, comments=1))
+        self.write("lib/a.dart", method("load", 101, comments=1))
         self.git("add", "-A")
         self.git("commit", "-qm", "commented")
         self.git("tag", "base3")
-        self.write("lib/a.dart", method("load", 59))
+        self.write("lib/a.dart", method("load", 100))
         self.git("commit", "-qam", "drop the comment")
         result = subprocess.run(["python3", "-I", str(SCRIPT), "--base", "base3"], cwd=self.repo,
                                 capture_output=True, text=True)
@@ -115,14 +116,22 @@ class CommentDensity(unittest.TestCase):
         result = subprocess.run(["python3", "-I", str(SCRIPT), "--base", "before-delete"],
                                 cwd=self.repo, capture_output=True, text=True)
         self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "", ""))
-        self.write("lib/kept.dart", method("kept", 60))
+        self.write("lib/kept.dart", method("kept", 100))
         self.git("add", "-A")
         self.git("commit", "-qm", "add uncommented method")
         result = subprocess.run(["python3", "-I", str(SCRIPT), "--base", "before-delete"],
                                 cwd=self.repo, capture_output=True, text=True)
         self.assertEqual((result.returncode, result.stdout, result.stderr),
-                         (1, "lib/kept.dart:1: readability: method kept (60 lines) has 0 comment lines; "
+                         (1, "lib/kept.dart:1: readability: method kept (100 lines) has 0 comment lines; "
                           "needs at least 1\n", parser_warning("dart")))
+
+    def test_size_warning_does_not_fail_cli(self):
+        # why: warnings must be useful without turning the advisory size policy into a gate.
+        # catches: returning one for any finding instead of only density errors
+        result = self.run_on({"lib/a.dart": method("load", 201, comments=2)})
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual(result.stdout,
+                         "lib/a.dart:1: advisory: method load (201 lines) exceeds 200 lines\n")
 
     def test_tests_are_exempt(self):
         result = self.run_on({"test/a_test.dart": method("load", 60, comments=30)})
@@ -136,7 +145,7 @@ class CommentDensity(unittest.TestCase):
                 self.assertEqual(result.returncode, code, result.stdout)
 
     def test_python_method(self):
-        text = "def load(rows):\n" + "    x = 1\n" * 59
+        text = "def load(rows):\n" + "    x = 1\n" * 99
         result = self.run_on({"pkg/a.py": text})
         self.assertEqual(result.returncode, 1, result.stdout)
         self.assertIn("pkg/a.py:1:", result.stdout)

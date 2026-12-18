@@ -12,8 +12,9 @@ inside a method or class. Lines in a co-located test region (Rust `#[cfg(test)]`
 doctest lines) are test lines, not code.
 
 Core lines = added code lines. Credits: every 2 added comment lines take 1 off; every 3 added
-blank lines inside a method or class body take 1 off. Then subtract up to the configured
-added-documentation credit, floor at zero, and add non-source lines. All budgets and count
+blank lines inside a method or class body take 1 off. A public documented declaration earns three extra credits. Credits are capped
+within each method, class body outside methods, and file top level. Then subtract
+up to the configured added-documentation credit and add non-source lines. All budgets and count
 reports use Count.credited_core.
 
 Dart and Python use the optional pattern-core standards parser. Without it, the
@@ -76,23 +77,34 @@ class Count:
     docs: int = 0
     other: int = 0       # non-blank added lines of data, config and patch files
 
+    def _source_credits(self):
+        if hasattr(self, '_local_credits'):
+            return self._local_credits.copy()
+        remaining = self.code
+        credits = {}
+        for name, requested in [('comments', self.comments // 2),
+                                ('body_blanks', self.body_blanks // 3), ('docstrings', 0)]:
+            credits[name] = min(remaining, requested)
+            remaining -= credits[name]
+        return credits
+
     @property
     def credited(self):
-        """Core lines after the comment and blank-line credits."""
-        return max(0, self.code - self.comments // 2 - self.body_blanks // 3)
+        """Source code after credits capped within their owning scopes."""
+        return self.code - sum(self._source_credits().values())
 
     def breakdown(self, doc_credit=None):
-        """Credits in lines, separate from raw counts; docs use the shared cap by default."""
+        """Applied credits, with the documentation allowance applied PR-wide."""
         if doc_credit is None:
             doc_credit = size_limits()["doc_credit"]
-        return {"comments": self.comments // 2, "body_blanks": self.body_blanks // 3,
-                "docs": min(doc_credit, self.docs)}
+        return {**self._source_credits(), "docs": min(doc_credit, self.docs, self.credited)}
 
     def credited_core(self, doc_credit=None):
-        """Apply credits to source, floor at zero, then add non-source lines."""
-        return max(0, self.code - sum(self.breakdown(doc_credit).values())) + self.other
+        return self.code - sum(self.breakdown(doc_credit).values()) + self.other
 
     def add(self, other):
+        credits, incoming = self._source_credits(), other._source_credits()
+        self._local_credits = {name: credits[name] + incoming[name] for name in credits}
         for name in ("code", "comments", "body_blanks", "tests", "docs", "other"):
             setattr(self, name, getattr(self, name) + getattr(other, name))
         return self
@@ -113,6 +125,10 @@ class Block:
     end: int             # 1-based last line
     test: bool = False
     calls: list = field(default_factory=list)
+    visibility: str = 'private'
+    docstring_lines: tuple = ()
+    declaration_kind: str = ''
+    standards: bool = False
 
 
 # ---- paths -------------------------------------------------------------------------------------
@@ -529,7 +545,7 @@ def _scan(text, path):
         if lang not in _warned:
             print(f'checkset: pattern-core unavailable; using hand parser for {lang}', file=sys.stderr)
             _warned.add(lang)
-        return _scan_hand(text, path)
+        return _fallback_metadata(text, path)
     if report['errors']:
         errors = report['errors']
         raise RuntimeError('\n'.join(f"{path}:{e['line']}-{e['end_line']}: syntax error: {e['text']}" for e in errors))
@@ -551,7 +567,7 @@ def _scan(text, path):
         else:
             doctest = False
         infos.append(Line(kind, in_body, test))
-    scopes = [Block('class' if d['kind'] in ('class', 'mixin', 'extension', 'extension_type', 'enum') else 'method', d['name'], d['start'], d['end']) for d in declarations]
+    scopes = [Block('class' if d['kind'] in ('class', 'mixin', 'extension', 'extension_type', 'enum') else 'method', d['name'], d['start'], d['end'], visibility=d.get('visibility', 'private'), docstring_lines=tuple(d.get('docstring_lines', ())), declaration_kind=d['kind'], standards=True) for d in declarations]
     return infos, scopes
 
 
@@ -566,21 +582,74 @@ def blocks(text, path):
     return _scan(text, path)[1]
 
 
+def _fallback_metadata(text, path):
+    """Keep legacy spans; attach docs using Python's parser or Dart doc markers."""
+    infos, scopes = _scan_hand(text, path)
+    rows = text.splitlines()
+    lang = language(path, rows[0] if rows else '')
+    python_docs = {}
+    if lang == 'python':
+        import ast
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            tree = None
+        if tree is not None:
+            for node in ast.walk(tree):
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    first = node.body[0] if node.body else None
+                    if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant) and isinstance(first.value.value, str):
+                        python_docs[node.lineno] = tuple(range(first.lineno, first.end_lineno + 1))
+    for scope in scopes:
+        scope.visibility = 'private' if scope.name.startswith('_') and not (lang == 'python' and scope.name.endswith('__')) else 'public'
+        if lang == 'python':
+            scope.docstring_lines = python_docs.get(scope.start, ())
+        elif lang == 'dart':
+            end = scope.start - 2
+            attached = []
+            while end >= 0 and rows[end].lstrip().startswith('///'):
+                attached.insert(0, end + 1)
+                end -= 1
+            if end >= 0 and rows[end].rstrip().endswith('*/'):
+                first = end
+                while first >= 0 and '/**' not in rows[first]:
+                    first -= 1
+                if first >= 0 and rows[first].lstrip().startswith('/**'):
+                    attached = list(range(first + 1, end + 2)) + attached
+            scope.docstring_lines = tuple(attached)
+    return infos, scopes
+
+
 def count_added(text, added, path):
-    """Count the added lines (1-based numbers) of one source file."""
-    count = Count()
-    for n, line in enumerate(classify(text, path), 1):
-        if n not in added:
+    """Count additions, assigning each credit to its smallest declaration scope."""
+    infos, scopes = _scan(text, path)
+    owners = {}
+    for scope in sorted(scopes, key=lambda b: b.end - b.start, reverse=True):
+        for number in (*range(scope.start, scope.end + 1), *scope.docstring_lines):
+            owners[number] = id(scope)
+    groups = {None: Count()}
+    for scope in scopes:
+        groups[id(scope)] = Count()
+    for number, line in enumerate(infos, 1):
+        if number not in added:
             continue
+        count = groups[owners.get(number)]
         if line.test:
-            count.tests += line.kind == "code"
-        elif line.kind == "code":
+            count.tests += line.kind == 'code'
+        elif line.kind == 'code':
             count.code += 1
-        elif line.kind == "comment":
+        elif line.kind == 'comment':
             count.comments += 1
         elif line.in_body:
             count.body_blanks += 1
-    return count
+    for scope in scopes:
+        count = groups[id(scope)]
+        credits = count._source_credits()
+        # Documentation presence earns one bonus against the scope's added code.
+        if scope.visibility == 'public' and scope.docstring_lines:
+            credits['docstrings'] = min(3, count.code - sum(credits.values()))
+        count._local_credits = credits
+    return total(groups)
 
 
 # ---- git ---------------------------------------------------------------------------------------
