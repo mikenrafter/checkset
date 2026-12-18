@@ -68,7 +68,7 @@ class DocRefs(unittest.TestCase):
         self.commit()
         result = self.scan("--all")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
-            "README.md:12: doc-ref: path: real/missing.py is not a tracked file\n", ""))
+            "README.md:11: doc-ref: path: real/missing.py is not a tracked file\n", ""))
 
     def test_default_only_added_lines_but_rechecks_deleted_and_renamed_paths(self):
         # why: an unchanged doc becomes stale when code disappears or moves.
@@ -120,6 +120,34 @@ class DocRefs(unittest.TestCase):
         result = self.scan("--all")
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
             "docs/read.md:4: doc-ref: path: untracked.py is not a tracked file\n", ""))
+
+    def test_plain_citations_and_url_citations(self):
+        # why: line citations also appear outside code spans; URLs must remain external.
+        # catches: recognizing citations only inside backticks.
+        self.write("README.md", "src/model.py:2-3\nsrc/model.py:4\nhttps://example.invalid/model.py:99\n")
+        self.commit()
+        result = self.scan("--all")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
+            "README.md:2: doc-ref: citation: src/model.py:4 is outside 1-3\n", ""))
+
+    def test_html_anchors_and_duplicate_slug_collisions(self):
+        # why: GitHub accepts explicit HTML ids and avoids all previous slug collisions.
+        # catches: duplicate counters ignoring explicitly numbered heading titles.
+        self.write("docs/target.md", '# Foo\n# Foo\n# Foo-1\n# Foo\n<a id="custom"></a>\n')
+        self.write("README.md", "[a](docs/target.md#foo-1-1) [b](docs/target.md#foo-2) [c](docs/target.md#custom)\n[bad](docs/target.md#foo-3)\n")
+        self.commit()
+        result = self.scan("--all")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
+            "README.md:2: doc-ref: anchor: docs/target.md#foo-3 has no heading\n", ""))
+
+    def test_runtime_paths_and_git_refs_are_skipped(self):
+        # why: the trial found Git refs and runtime environment paths mistaken for repository paths.
+        # catches: interpreting any slash-bearing code span as a repository path.
+        self.write("README.md", "`origin/main` `$XDG_STATE_HOME/state.json` `APP=/path/to/project`\n`../sibling/src/a.py` `/var/log/a.txt`\n`src/missing.py`\n")
+        self.commit()
+        result = self.scan("--all")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
+            "README.md:3: doc-ref: path: src/missing.py is not a tracked file\n", ""))
 
     def test_bad_base_and_nonrepo_are_tool_errors(self):
         # why: an invalid comparison must not be reported as a clean scan or a finding.
