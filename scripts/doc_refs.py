@@ -87,6 +87,9 @@ def references(document, text):
                 continue
             yield Reference(document, number, "link", value, path, unquote(anchor))
         for match in BARE_CITATION.finditer(line):
+            prefix = re.search(r"\S*$", line[:match.start()]).group()
+            if skip(match.group(1)) or any(char in prefix for char in "<>*?{}"):
+                continue
             if any(code.start() <= match.start() < code.end() for code in spans):
                 continue
             if any(link.start() <= match.start() < link.end() for link in LINK.finditer(line)):

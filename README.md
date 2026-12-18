@@ -63,7 +63,7 @@ resolvers and retain their own policy, history and baseline formats. See
 [naming setup](scripts/naming_check/ADAPTERS.md). No unified finding schema exists.
 
 `doc-refs` checks links, heading anchors, backticked repository paths, line
-citations and backticked `name()` or `Class.member` symbols against committed
+citations and backticked `<name>()` or `<Class>.<member>` symbols against committed
 HEAD. Symbol checking is plain text identifier lookup in tracked source, including
 shebang scripts; it does not resolve scope, imports or external APIs. Dotted
 symbols require both identifiers somewhere in source. Short filenames must be

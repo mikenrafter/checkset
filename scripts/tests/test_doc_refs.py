@@ -149,6 +149,15 @@ class DocRefs(unittest.TestCase):
         self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
             "README.md:3: doc-ref: path: src/missing.py is not a tracked file\n", ""))
 
+    def test_plain_citations_skip_globs_and_placeholders(self):
+        # why: matching a substring of a glob must not turn it into a concrete citation.
+        # catches: bare citation scanning accepts a path containing dots or a wildcard prefix.
+        self.write("README.md", "src/foo...py:99 src/*foo/bar.py:99\nsrc/model.py:4\n")
+        self.commit()
+        result = self.scan("--all")
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (1,
+            "README.md:2: doc-ref: citation: src/model.py:4 is outside 1-3\n", ""))
+
     def test_bad_base_and_nonrepo_are_tool_errors(self):
         # why: an invalid comparison must not be reported as a clean scan or a finding.
         # catches: swallowing Git errors and returning success.
