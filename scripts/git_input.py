@@ -1,4 +1,4 @@
-"""Git selection shared by the line counter, density check and structure scan.
+"""Git execution and hunk selection shared by the project checks.
 
 Git failures raise RuntimeError with Git's diagnostic. Selection keeps the
 existing committed-range semantics, including optional deletion anchors.
@@ -6,14 +6,29 @@ existing committed-range semantics, including optional deletion anchors.
 import re
 import subprocess
 
-HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.MULTILINE)
 
 
-def _git(repo, *args):
-    out = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+def git(repo, *args, binary=False, errors=None, error_style="diagnostic"):
+    """Run Git, returning text or bytes; nonzero exits raise RuntimeError.
+
+    error_style preserves the existing checks' diagnostic, command-prefixed,
+    or stderr-only failures. Binary mode leaves blob and NUL-list bytes intact.
+    """
+    options = {} if binary else {"text": True, "errors": errors}
+    out = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, **options)
     if out.returncode != 0:
-        raise RuntimeError(out.stderr.strip() or f"git {' '.join(args)} failed")
+        diagnostic = out.stderr.decode(errors="replace") if binary else out.stderr
+        diagnostic = diagnostic.strip()
+        if error_style == "command":
+            diagnostic = f"git {' '.join(args)} failed: {diagnostic}"
+        elif error_style == "diagnostic":
+            diagnostic = diagnostic or f"git {' '.join(args)} failed"
+        raise RuntimeError(diagnostic)
     return out.stdout
+
+
+_git = git
 
 
 def added_lines(repo, old, new, anchors=False):
@@ -48,6 +63,6 @@ def added_lines(repo, old, new, anchors=False):
 
 
 
-def merge_base(repo, base):
+def merge_base(repo, base, head="HEAD", **options):
     """Resolve the common ancestor of base and HEAD, or raise RuntimeError."""
-    return _git(repo, "merge-base", base, "HEAD").strip()
+    return git(repo, "merge-base", base, head, **options).strip()

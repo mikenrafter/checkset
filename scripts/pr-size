@@ -21,6 +21,7 @@ import sys
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS))
 import core_lines  # noqa: E402
+import git_input  # noqa: E402
 
 LOG = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local" / "state")) / "pr-stacks" / "overrides.jsonl"
 
@@ -32,7 +33,7 @@ def limits():
 def measure(base):
     """(credited core, test SLOC, raw Count) for merge-base(base, HEAD)..HEAD."""
     try:
-        merge_base = core_lines._git(".", "merge-base", base, "HEAD").strip()
+        merge_base = git_input.merge_base(".", base)
         total = core_lines.total(core_lines.diff_counts(".", merge_base, "HEAD"))
     except RuntimeError as error:
         print(f"pr-size: {error}", file=sys.stderr)

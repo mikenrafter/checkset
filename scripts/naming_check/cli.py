@@ -1,5 +1,7 @@
 """Committed Git inventories and advisory diagnostics; no rollout state is mutated."""
 import argparse
+from functools import partial
+import git_input
 import copy
 import datetime as dt
 from collections import Counter, defaultdict
@@ -22,12 +24,7 @@ VAGUE = set('data info item thing stuff temp obj value result handle process man
 TYPE_KINDS = {'type'}
 
 
-def git(root, *args):
-    result = subprocess.run(['git', '-C', str(root), *args], capture_output=True)
-    if result.returncode:
-        raise RuntimeError(result.stderr.decode(errors='replace').strip())
-    return result.stdout
-
+git = partial(git_input.git, binary=True, error_style="stderr")
 
 def source_language(path, content):
     if path.endswith('.dart'):
@@ -204,7 +201,6 @@ def admitted_declarations(root, base, head, rows, prior, working_tree):
     Unchanged occurrence counts retain legacy names despite body edits.
     Ambiguous matches remain advisory.
     """
-    import re
     key = declaration_key
     old_counts = Counter(key(row) for row in prior)
     current = defaultdict(list)
@@ -235,8 +231,8 @@ def admitted_declarations(root, base, head, rows, prior, working_tree):
             else:
                 patch = git(root, *arguments, '--', path).decode()
                 lines = set()
-                for match in re.finditer(r'^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@', patch, re.MULTILINE):
-                    start = int(match[1]); count = int(match[2]) if match[2] is not None else 1
+                for match in git_input.HUNK.finditer(patch):
+                    start = int(match[2]); count = int(match[3]) if match[3] is not None else 1
                     lines.update(range(start, start + count))
                 added[path] = lines
         candidates = [row for row in declarations if row['line'] in added[path]]
@@ -313,7 +309,7 @@ def main(argv=None):
     root = args.repo.resolve()
     try:
         head = git(root, 'rev-parse', 'HEAD').decode().strip()
-        base = git(root, 'merge-base', args.base, head).decode().strip()
+        base = git_input.merge_base(root, args.base, head, error_style='stderr')
         settings = Settings.load(root,args.config,args.baseline,args.exceptions,args.order,migration=bool(args.inventory and args.baseline_out))
         lexicon = Lexicon.load(root,settings,args.residual_executable)
         includes = args.include or settings.config.get('include', ['*'])
