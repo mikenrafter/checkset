@@ -14,6 +14,10 @@ server command with optional arguments, or `pyright-langserver` on PATH.
 reference resolution always runs live, independently of historical caches.
 Scout-module provisioning will follow separately.
 
+Dart naming requires a writable source checkout because `dart pub get` writes
+configuration beside the bundled helper. It does not work from a read-only
+install, including a Nix package.
+
 ```sh
 naming-check --repo /path/to/project --base main --json
 naming-check --repo /path/to/edge --base HEAD --inventory --include 'lib/*' --json
