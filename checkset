@@ -7,7 +7,8 @@ import sys
 CHECKS = {"changed-decls": "changed-decls", "core-lines": "core-lines", "core_lines": "core-lines",
           "comment-density": "comment-density", "structure-scan": "structure-scan",
           "suppressions": "suppressions", "pr-size": "pr-size", "phase-name-scan": "phase-name-scan",
-          "naming-check": "naming-check", "doc-refs": "doc-refs"}
+          "naming-check": "naming-check", "doc-refs": "doc-refs",
+          "ref-pointers": "ref-pointers"}
 
 
 def main():

@@ -35,6 +35,7 @@ checkset suppressions --repo /path/to/project --all # Inspect all existing suppr
 checkset doc-refs --repo /path/to/project --all # Check all Markdown links and anchors.
 checkset doc-refs --repo /path/to/project --all --loose # Include paths, citations and symbols.
 checkset naming-check --repo /path/to/project --base main --json # Report declaration naming.
+checkset ref-pointers --repo /path/to/project --base main # Skill files point to references, not summarize them.
 ```
 
 Replace the example paths with your project's paths. Each check accepts `--help`.
@@ -64,6 +65,14 @@ pr-size policy. Phase scanning bundles the extracted vocabulary; `--mstack DIR`
 selects live mstack vocabulary. Naming checks need Dart analyzer or Pyright
 resolvers and retain their own policy, history and baseline formats. See
 [naming setup](scripts/naming_check/ADAPTERS.md). No unified finding schema exists.
+
+`ref-pointers` checks skill files (`*SKILL.md`; `--glob` changes it) against the rule that each
+reference file gets one sentence of 5-20 words telling the agent to read it, so an agent opens the
+file instead of acting on a summary. Each sentence that links a `references/*.md` file (`--target`
+changes the pattern) needs 5-20 words of its own and a read verb (read, see, open, follow); an index
+table row's description cell needs 5-20 words. With `--base`, only blocks with added lines count, so
+existing pointers are allowed until someone edits them. It does not judge whether surrounding
+sentences summarize the file.
 
 `doc-refs` checks Markdown links and heading anchors against committed HEAD.
 `--loose` also checks backticked repository paths, line citations and backticked
